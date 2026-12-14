@@ -148,7 +148,7 @@ async function seriesFor(
   range: string | null,
   codes: string | null,
   all = false,
-  top = 10,
+  top = 20,
 ) {
   await ensureSchema(env);
   const wantsAllRange = range === "all";
@@ -174,10 +174,24 @@ async function seriesFor(
   }));
 
   if (all) {
+    // Rank by the total across the whole range, not the newest sample alone: one
+    // noisy sample should not reshuffle who is on the chart. Ties fall back to the
+    // latest value, then the country code, so the order is stable between refreshes.
+    const ranked = new Map<string, number>();
+    for (const row of parsed) {
+      for (const [code, v] of Object.entries(row.map)) {
+        ranked.set(code, (ranked.get(code) ?? 0) + v);
+      }
+    }
     const latest = parsed.at(-1)?.map ?? {};
-    const chosen = Object.entries(latest)
+    const chosen = [...ranked.entries()]
       .filter(([, v]) => v > 0)
-      .sort((a, b) => b[1] - a[1])
+      .sort(
+        (a, b) =>
+          b[1] - a[1] ||
+          (latest[b[0]] ?? 0) - (latest[a[0]] ?? 0) ||
+          a[0].localeCompare(b[0]),
+      )
       .slice(0, top)
       .map(([code]) => code);
 
@@ -500,7 +514,7 @@ export default {
           url.searchParams.get("hours"),
           url.searchParams.get("codes"),
           url.searchParams.get("all") === "1",
-          Math.min(24, Math.max(1, Number(url.searchParams.get("top")) || 10)),
+          Math.min(30, Math.max(1, Number(url.searchParams.get("top")) || 20)),
         ),
       );
     }

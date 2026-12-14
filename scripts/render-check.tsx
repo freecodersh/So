@@ -78,18 +78,23 @@ checks.push(["chart has measured line", chart.includes("url(#lineGrad)")]);
 checks.push(["chart has estimate line", chart.includes("stroke-dasharray")]);
 checks.push(["chart has axis labels", chart.includes("<text")]);
 
-// stacked band mode: top countries plus "other", closing on the total line
-const topCodes = data.countries.slice(0, 10).map((c) => c.code);
+// stacked band mode: top 20 countries plus "other", closing on the total line.
+// The overview only returns a top-14 list, so pad to 20 with plausible codes.
+const extraCodes = ["PK", "RU", "JP", "KR", "MX", "AU", "PL", "VN", "NG", "IR", "AR", "UA"];
+const topCodes = [
+  ...data.countries.map((c) => c.code),
+  ...extraCodes,
+].slice(0, 20);
 const stackData: StackData = {
   codes: topCodes,
   t: data.history.map((h) => h.t),
   v: topCodes.map((_, i) => {
-    const base = data.countries[i]?.count ?? 100;
+    const base = data.countries[i % data.countries.length]?.count ?? 100;
     return data.history.map((_, j) => Math.round(base * (0.9 + 0.06 * Math.sin(j + i))));
   }),
   other: data.history.map((h, j) => {
     const top = topCodes.reduce((sum, _, i) => {
-      const base = data.countries[i]?.count ?? 100;
+      const base = data.countries[i % data.countries.length]?.count ?? 100;
       return sum + Math.round(base * (0.9 + 0.06 * Math.sin(j + i)));
     }, 0);
     return Math.max(0, h.total - top);
@@ -100,10 +105,10 @@ const stacked = renderToStaticMarkup(
 );
 checks.push([
   "bands draw one area per country plus other",
-  (stacked.match(/data-band="/g) ?? []).length === 11,
+  (stacked.match(/data-band="/g) ?? []).length === 21,
 ]);
 checks.push(["bands name the remainder", stacked.includes('data-band="__other"')]);
-checks.push(["bands close their area", (stacked.match(/ Z"/g) ?? []).length >= 11]);
+checks.push(["bands close their area", (stacked.match(/ Z"/g) ?? []).length >= 21]);
 checks.push(["bands keep the total line on top", stacked.includes('class="total-line"')]);
 
 // zero baseline only in stacked mode

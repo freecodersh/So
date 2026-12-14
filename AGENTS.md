@@ -42,10 +42,15 @@ dashboard (history chart, spinning globe, country leaderboard, mix donut).
 - `.hero-main` is a "window onto the deep field": a left-to-right gradient keeps the
   text column near-opaque and lets the image glow through the right where only the
   reticle lives. Never darken the whole frame again — that read as a black page.
-- `/api/series?hours=&all=1&top=10` returns a compact matrix (codes x buckets) of the
-  top 10 countries plus `other`, on the SAME bucket grid as `/api/overview` history.
+- `/api/series?hours=&all=1&top=20` returns a compact matrix (codes x buckets) of the
+  top 20 countries plus `other`, on the SAME bucket grid as `/api/overview` history.
   `other` is `total - sum(top)` so the stack closes exactly onto the total line. Long
-  ranges merge base buckets to stay under 220 columns (~1 kB payload).
+  ranges merge base buckets to stay under 220 columns (~2 kB payload).
+- The top-N set is ranked by each country's SUM across the whole range, not by the
+  newest sample alone, with ties broken by latest value then code — so one noisy
+  sample cannot reshuffle the bands between refreshes. The selected set stays fixed
+  for the whole chart; a country outside it is simply counted inside `other`.
+  20 band colours are defined in `BAND_COLORS` (one per rank).
 - Country stacking is OFF by default (`overlayOn` starts false): the chart opens on the
   plain total line, and countries is opt-in via the card button. Each band is an area;
   the total line sits on top. Axis is zero-based while stacked, autoscaled when off.

@@ -35,6 +35,16 @@ export const BAND_COLORS = [
   "#e8d96b",
   "#c78bff",
   "#4fd6b8",
+  "#ffa8e2",
+  "#b3e86b",
+  "#6fa0e8",
+  "#ff7a5c",
+  "#8ff0dc",
+  "#d9b8ff",
+  "#f2d16b",
+  "#78c6a3",
+  "#ff9f7a",
+  "#9fb4c9",
 ];
 
 export const OTHER_CODE = "__other";

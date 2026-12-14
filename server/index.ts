@@ -184,7 +184,7 @@ Bun.serve({
             codes.length ? codes : null,
             hours,
             url.searchParams.get("all") === "1",
-            Math.min(24, Math.max(1, Number(url.searchParams.get("top")) || 10)),
+            Math.min(30, Math.max(1, Number(url.searchParams.get("top")) || 20)),
           ),
         );
       } catch (err) {

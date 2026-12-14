@@ -1077,6 +1077,7 @@ body::after {
 
 @media (max-width: 640px) {
   .band-focus.idle small { display: none; }
+
 }
 .band:focus-visible { outline: none; stroke: var(--text); stroke-width: 2; }
 
@@ -1176,3 +1177,10 @@ body::after {
 .chip[aria-pressed="true"] { color: var(--text); border-color: currentColor; background: color-mix(in srgb, var(--panel-solid) 78%, transparent); }
 .chip i { width: 7px; height: 7px; border-radius: 1px; display: block; }
 .chip small { color: var(--dim); font-size: 8.5px; }
+
+/* ── compact chip grid on phones (21 chips is a lot of rows) ─ */
+@media (max-width: 640px) {
+  .overlay-chips { gap: 4px; padding: 8px 12px 0; }
+  .chip { padding: 3px 6px; gap: 4px; font-size: 8.5px; min-height: 26px; }
+  .chip small { font-size: 8px; }
+}

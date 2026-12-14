@@ -75,7 +75,7 @@ export default function App() {
     };
   }, [load]);
 
-  // Stacked country bands: top 10 plus an "other" remainder for the current range.
+  // Stacked country bands: top 20 plus an "other" remainder for the current range.
   useEffect(() => {
     if (!overlayOn) {
       setStack(null);
@@ -84,7 +84,7 @@ export default function App() {
     const controller = new AbortController();
     void (async () => {
       try {
-        setStack(await getStack(range, 10, controller.signal));
+        setStack(await getStack(range, 20, controller.signal));
       } catch (err) {
         if ((err as Error).name !== "AbortError") setStack(null);
       }
@@ -298,7 +298,7 @@ export default function App() {
                 </span>
                 {overlayOn && (
                   <span>
-                    <i style={{ background: "#6b7f96" }} /> top 10 + other · click a band for its share
+                    <i style={{ background: "#6b7f96" }} /> top 20 + other · click a band for its share
                   </span>
                 )}
               </div>

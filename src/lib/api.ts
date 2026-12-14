@@ -51,10 +51,10 @@ export type StackSeries = {
   other: number[];
 };
 
-/** Stacked country bands: top 10 by size, then everything else as "other". */
+/** Stacked country bands: top 20 by size over the range, then everything else as "other". */
 export async function getStack(
   range: Range,
-  top = 10,
+  top = 20,
   signal?: AbortSignal,
 ): Promise<StackSeries> {
   const q = new URLSearchParams({ hours: range === "all" ? "all" : String(range), all: "1", top: String(top) });
