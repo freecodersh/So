@@ -229,71 +229,139 @@ export function firstSampleAt(): number | null {
 
 export type CountrySeries = { code: string; points: { t: number; v: number }[] };
 
-/**
- * Time-aligned per-country counts for chart overlays. Same bucket logic as the
- * total line so both series share one x axis.
- */
-export function seriesFor(codes: string[] | null, hours: number | null): {
+export type AllSeries = {
   rangeHours: number | null;
   bucketMs: number;
+  mode: "all";
+  codes: string[];
+  t: number[];
+  v: number[][];
+  other: number[];
+};
+
+export type CodesSeries = {
+  rangeHours: number | null;
+  bucketMs: number;
+  mode: "codes";
   series: CountrySeries[];
-} {
+};
+
+const MAX_BUCKETS = 220;
+
+/**
+ * Time-aligned per-country counts for the stacked chart. `all` returns a compact
+ * codes x buckets matrix for every country in the latest sample, ordered by size,
+ * on the same bucket grid as the total line.
+ */
+export function seriesFor(
+  codes: string[] | null,
+  hours: number | null,
+  all = false,
+  top = 10,
+): AllSeries | CodesSeries {
   const now = Date.now();
   const since = hours === null ? 0 : now - hours * 3_600_000;
   const span = hours === null ? now - (firstSampleAt() ?? now) : hours * 3_600_000;
-  const bucketMs =
+  const baseBucket =
     span <= 2 * 24 * 3_600_000 ? 5 * 60_000 : span <= 14 * 24 * 3_600_000 ? 3_600_000 : 21_600_000;
 
   const rows = db
     .query(
-      `SELECT taken_at AS t, countries_json AS json FROM snapshots
+      `SELECT taken_at AS t, total, countries_json AS json FROM snapshots
        WHERE countries_json IS NOT NULL AND taken_at >= ?
        ORDER BY taken_at ASC LIMIT 4000`,
     )
-    .all(since) as { t: number; json: string }[];
+    .all(since) as { t: number; total: number; json: string }[];
+
+  const parsed = rows.map((row) => {
+    let map: Record<string, number> = {};
+    try {
+      map = JSON.parse(row.json) as Record<string, number>;
+    } catch {
+      map = {};
+    }
+    return { t: row.t, total: row.total, map };
+  });
+
+  if (all) {
+    const latest = parsed.at(-1)?.map ?? {};
+    const chosen = Object.entries(latest)
+      .filter(([, v]) => v > 0)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, top)
+      .map(([code]) => code);
+
+    const distinct = new Set(parsed.map((r) => Math.floor(r.t / baseBucket)));
+    const stride = Math.max(1, Math.ceil(distinct.size / MAX_BUCKETS));
+    const bucketMs = baseBucket * stride;
+
+    const buckets = new Map<number, Map<string, number[]>>();
+    const totals = new Map<number, number[]>();
+    for (const row of parsed) {
+      const key = Math.floor(row.t / bucketMs) * bucketMs;
+      let bucket = buckets.get(key);
+      if (!bucket) {
+        bucket = new Map();
+        buckets.set(key, bucket);
+      }
+      for (const [code, v] of Object.entries(row.map)) {
+        const arr = bucket.get(code);
+        if (arr) arr.push(v);
+        else bucket.set(code, [v]);
+      }
+      const tarr = totals.get(key);
+      if (tarr) tarr.push(row.total);
+      else totals.set(key, [row.total]);
+    }
+
+    const times = [...buckets.keys()].sort((a, b) => a - b);
+    const values = chosen.map((code) =>
+      times.map((t) => {
+        const arr = buckets.get(t)?.get(code);
+        if (!arr || arr.length === 0) return 0;
+        return Math.round(arr.reduce((x, y) => x + y, 0) / arr.length);
+      }),
+    );
+
+    const other = times.map((t, i) => {
+      const arr = totals.get(t) ?? [];
+      const total = arr.length ? arr.reduce((x, y) => x + y, 0) / arr.length : 0;
+      const stacked = values.reduce((sum, row) => sum + row[i], 0);
+      return Math.max(0, Math.round(total - stacked));
+    });
+
+    return { rangeHours: hours, bucketMs, mode: "all", codes: chosen, t: times, v: values, other };
+  }
 
   let chosen = codes ?? [];
   if (chosen.length === 0) {
-    const last = rows.at(-1);
-    let map: Record<string, number> = {};
-    if (last) {
-      try {
-        map = JSON.parse(last.json) as Record<string, number>;
-      } catch {
-        map = {};
-      }
-    }
-    chosen = Object.entries(map)
+    const latest = parsed.at(-1)?.map ?? {};
+    chosen = Object.entries(latest)
       .sort((a, b) => b[1] - a[1])
       .slice(0, 5)
       .map(([code]) => code);
   }
 
   const buckets = new Map<number, Map<string, number[]>>();
-  for (const row of rows) {
-    const key = Math.floor(row.t / bucketMs) * bucketMs;
+  for (const row of parsed) {
+    const key = Math.floor(row.t / baseBucket) * baseBucket;
     let bucket = buckets.get(key);
     if (!bucket) {
       bucket = new Map();
       buckets.set(key, bucket);
     }
-    let map: Record<string, number>;
-    try {
-      map = JSON.parse(row.json) as Record<string, number>;
-    } catch {
-      continue;
-    }
     for (const code of chosen) {
-      if (!(code in map)) continue;
+      if (!(code in row.map)) continue;
       const arr = bucket.get(code) ?? [];
-      arr.push(map[code]);
+      arr.push(row.map[code]);
       bucket.set(code, arr);
     }
   }
 
   return {
     rangeHours: hours,
-    bucketMs,
+    bucketMs: baseBucket,
+    mode: "codes",
     series: chosen.map((code) => ({
       code,
       points: [...buckets.entries()]

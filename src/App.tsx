@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   getOverview,
-  getSeries,
+  getStack,
   refreshNow,
-  type CountrySeries,
   type Overview,
   type Range,
+  type StackSeries,
 } from "./lib/api";
-import { HistoryChart, OVERLAY_COLORS } from "./components/HistoryChart";
+import { HistoryChart, OTHER_CODE, bandColor } from "./components/HistoryChart";
 import { Globe } from "./components/Globe";
 import { Leaderboard } from "./components/Leaderboard";
 import { MixDonut } from "./components/MixDonut";
@@ -45,9 +45,10 @@ export default function App() {
   const { theme, toggle } = useTheme();
   const { prefs, update } = usePrefs();
   const [data, setData] = useState<Overview | null>(null);
-  const [overlayOn, setOverlayOn] = useState(false);
-  const [overlays, setOverlays] = useState<CountrySeries[]>([]);
-  const [picked, setPicked] = useState<string[]>([]);
+  // The country stack is the default read of the chart; the toggle hides it.
+  const [overlayOn, setOverlayOn] = useState(true);
+  const [stack, setStack] = useState<StackSeries | null>(null);
+  const [focus, setFocus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -74,37 +75,31 @@ export default function App() {
     };
   }, [load]);
 
-  // Overlay series follow the selected range; the worker chooses the top countries.
+  // Stacked country bands: top 10 plus an "other" remainder for the current range.
   useEffect(() => {
     if (!overlayOn) {
-      setOverlays([]);
+      setStack(null);
       return;
     }
     const controller = new AbortController();
     void (async () => {
       try {
-        const res = await getSeries(range, picked.length ? picked : undefined, controller.signal);
-        setOverlays(res.series);
+        setStack(await getStack(range, 10, controller.signal));
       } catch (err) {
-        if ((err as Error).name !== "AbortError") setOverlays([]);
+        if ((err as Error).name !== "AbortError") setStack(null);
       }
     })();
     return () => controller.abort();
-  }, [overlayOn, range, picked]);
+  }, [overlayOn, range]);
 
-  /**
-   * Toggle a country on the overlay. Until the user picks explicitly, the visible
-   * set is whatever the worker chose (top countries), so removing one starts from
-   * that set rather than selecting only it.
-   */
-  const toggleCountry = (code: string) => {
-    setPicked((prev) => {
-      const current = prev.length ? prev : overlays.map((s) => s.code);
-      if (current.includes(code)) return current.filter((c) => c !== code);
-      if (current.length >= 6) return current;
-      return [...current, code];
-    });
-    setOverlayOn(true);
+  /** Share of the live total for a band at the latest sample. */
+  const shareOf = (code: string) => {
+    if (!stack || !data) return 0;
+    const last = stack.v.map((row) => row[row.length - 1] ?? 0);
+    const others = stack.other[stack.other.length - 1] ?? 0;
+    const sum = last.reduce((a, b) => a + b, 0) + others || data.total;
+    const value = code === OTHER_CODE ? others : last[stack.codes.indexOf(code)] ?? 0;
+    return sum ? value / sum : 0;
   };
 
   const onRefresh = async () => {
@@ -303,7 +298,7 @@ export default function App() {
                 </span>
                 {overlayOn && (
                   <span>
-                    <i style={{ background: "#7c8ea6" }} /> stacked by country · axis from zero
+                    <i style={{ background: "#6b7f96" }} /> top 10 + other · click a band for its share
                   </span>
                 )}
               </div>
@@ -319,35 +314,68 @@ export default function App() {
                 ))}
               </div>
             </div>
-            {overlayOn && (
+            {overlayOn && stack && (
               <div className="overlay-chips">
-                {(data?.countries ?? []).slice(0, 8).map((c) => {
-                  // Colour by position in the loaded series so chips match the bands.
-                  const order = overlays.findIndex((s) => s.code === c.code);
-                  const on = order >= 0 || picked.includes(c.code);
-                  const color = order >= 0 ? OVERLAY_COLORS[order % OVERLAY_COLORS.length] : undefined;
+                {[...stack.codes, OTHER_CODE].map((code) => {
+                  const color = bandColor(code, stack.codes);
+                  const share = shareOf(code);
                   return (
                     <button
-                      key={c.code}
+                      key={code}
                       className="chip"
-                      aria-pressed={on}
-                      onClick={() => toggleCountry(c.code)}
-                      style={{ color: color ?? undefined }}
-                      title={`${countryName(c.code)} — ${nf.format(c.count)} live`}
+                      aria-pressed={focus === code}
+                      onClick={() => setFocus(focus === code ? null : code)}
+                      style={{ color }}
+                      title={
+                        code === OTHER_CODE
+                          ? `All remaining countries — ${(share * 100).toFixed(1)}% of live`
+                          : `${countryName(code)} — ${(share * 100).toFixed(1)}% of live`
+                      }
                     >
-                      <i style={{ background: color ?? "var(--dim)" }} />
-                      {c.code}
-                      <small>{compact(c.count)}</small>
+                      <i style={{ background: color }} />
+                      {code === OTHER_CODE ? "other" : code}
+                      <small>{(share * 100).toFixed(1)}%</small>
                     </button>
                   );
                 })}
               </div>
             )}
+            {overlayOn && stack && (
+              <div className={`band-focus${focus ? "" : " idle"}`}>
+                {focus ? (
+                  <>
+                    <span
+                      className="band-dot"
+                      style={{ background: bandColor(focus, stack.codes) }}
+                    />
+                    <b>{focus === OTHER_CODE ? "other countries" : countryName(focus)}</b>
+                    <em>{(shareOf(focus) * 100).toFixed(1)}% of live</em>
+                    <small>
+                      {nf.format(
+                        focus === OTHER_CODE
+                          ? stack.other[stack.other.length - 1] ?? 0
+                          : stack.v[stack.codes.indexOf(focus)]?.at(-1) ?? 0,
+                      )}{" "}
+                      builders now
+                    </small>
+                    <button type="button" onClick={() => setFocus(null)} aria-label="Clear selection">
+                      ×
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <span className="band-hint">select a band or chip for its share</span>
+                    <small>other = everyone outside the top {stack.codes.length}</small>
+                  </>
+                )}
+              </div>
+            )}
             <HistoryChart
               history={data?.history ?? []}
               range={range}
-              overlays={overlays}
-              bands={overlayOn}
+              stack={stack}
+              focus={focus}
+              onFocus={setFocus}
             />
           </section>
 

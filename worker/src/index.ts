@@ -130,65 +130,135 @@ function parseCountries(json: string | null): CountryMap {
 }
 
 const MAX_OVERLAY = 8;
+/** Keep the all-countries payload sane on long ranges by merging base buckets. */
+const MAX_BUCKETS = 220;
 
 /**
- * Time-aligned per-country counts for the overlay chart. Countries are picked by
- * their latest count (or an explicit `codes` list) and averaged into the same
- * buckets the total line uses, so both series line up on one x axis.
+ * Time-aligned per-country counts for the stacked chart. Two modes:
+ *
+ *  - `all` returns a compact matrix (codes x buckets) for every country in the
+ *    latest sample, ordered by size, so the stack can reach the total line.
+ *  - otherwise an explicit `codes` list is returned as `series`, for one-off
+ *    lookups.
+ *
+ * Both use the same bucket grid as /api/overview, so bands line up with the total.
  */
-async function seriesFor(env: Env, range: string | null, codes: string | null) {
+async function seriesFor(
+  env: Env,
+  range: string | null,
+  codes: string | null,
+  all = false,
+  top = 10,
+) {
   await ensureSchema(env);
-  const wantsAll = range === "all";
-  const hours = wantsAll ? null : Math.max(3, Number(range) || 24);
+  const wantsAllRange = range === "all";
+  const hours = wantsAllRange ? null : Math.max(3, Number(range) || 24);
 
   const firstRow = await env.DB.prepare("SELECT taken_at AS t FROM snapshots ORDER BY bucket ASC LIMIT 1").first<{ t: number }>();
   const spanMs = hours === null ? Math.max(Date.now() - (firstRow?.t ?? Date.now()), 6 * HOUR) : hours * HOUR;
-  const bucketMs = bucketFor(spanMs);
+  const baseBucket = bucketFor(spanMs);
   const since = hours === null ? 0 : Date.now() - hours * HOUR;
 
   const rows = await env.DB.prepare(
-    `SELECT taken_at AS t, countries_json AS json FROM snapshots
+    `SELECT taken_at AS t, total, countries_json AS json FROM snapshots
      WHERE countries_json IS NOT NULL AND taken_at >= ?
      ORDER BY taken_at ASC LIMIT 4000`,
   )
     .bind(since)
-    .all<{ t: number; json: string }>();
+    .all<{ t: number; total: number; json: string }>();
 
-  const wanted = codes
-    ? codes.split(",").map((c) => c.trim().toUpperCase()).filter(Boolean).slice(0, MAX_OVERLAY)
-    : null;
+  const parsed = (rows.results ?? []).map((row) => ({
+    t: row.t,
+    total: row.total,
+    map: parseCountries(row.json),
+  }));
 
-  // which countries to draw
-  let chosen = wanted ?? [];
+  if (all) {
+    const latest = parsed.at(-1)?.map ?? {};
+    const chosen = Object.entries(latest)
+      .filter(([, v]) => v > 0)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, top)
+      .map(([code]) => code);
+
+    const distinct = new Set(parsed.map((r) => Math.floor(r.t / baseBucket)));
+    const stride = Math.max(1, Math.ceil(distinct.size / MAX_BUCKETS));
+    const bucketMs = baseBucket * stride;
+
+    const buckets = new Map<number, Map<string, number[]>>();
+    const totals = new Map<number, number[]>();
+    for (const row of parsed) {
+      const key = Math.floor(row.t / bucketMs) * bucketMs;
+      let bucket = buckets.get(key);
+      if (!bucket) {
+        bucket = new Map();
+        buckets.set(key, bucket);
+      }
+      for (const [code, v] of Object.entries(row.map)) {
+        const arr = bucket.get(code);
+        if (arr) arr.push(v);
+        else bucket.set(code, [v]);
+      }
+      const tarr = totals.get(key);
+      if (tarr) tarr.push(row.total);
+      else totals.set(key, [row.total]);
+    }
+
+    const times = [...buckets.keys()].sort((a, b) => a - b);
+    const values = chosen.map((code) =>
+      times.map((t) => {
+        const arr = buckets.get(t)?.get(code);
+        if (!arr || arr.length === 0) return 0;
+        return Math.round(arr.reduce((x, y) => x + y, 0) / arr.length);
+      }),
+    );
+
+    // "Other" is whatever is left once the top countries are stacked, so the bands
+    // reach the total line instead of stopping at ~98%.
+    const other = times.map((t, i) => {
+      const arr = totals.get(t) ?? [];
+      const total = arr.length ? arr.reduce((x, y) => x + y, 0) / arr.length : 0;
+      const stacked = values.reduce((sum, row) => sum + row[i], 0);
+      return Math.max(0, Math.round(total - stacked));
+    });
+
+    return { rangeHours: hours, bucketMs, mode: "all" as const, codes: chosen, t: times, v: values, other };
+  }
+
+  let chosen = (codes ?? "")
+    .split(",")
+    .map((c) => c.trim().toUpperCase())
+    .filter(Boolean)
+    .slice(0, MAX_OVERLAY);
+
   if (chosen.length === 0) {
-    const last = (rows.results ?? []).at(-1);
-    const map = last ? parseCountries(last.json) : {};
-    chosen = Object.entries(map)
+    const latest = parsed.at(-1)?.map ?? {};
+    chosen = Object.entries(latest)
       .sort((a, b) => b[1] - a[1])
       .slice(0, 5)
       .map(([code]) => code);
   }
 
   const buckets = new Map<number, Map<string, number[]>>();
-  for (const row of rows.results ?? []) {
-    const key = Math.floor(row.t / bucketMs) * bucketMs;
+  for (const row of parsed) {
+    const key = Math.floor(row.t / baseBucket) * baseBucket;
     let bucket = buckets.get(key);
     if (!bucket) {
       bucket = new Map();
       buckets.set(key, bucket);
     }
-    const map = parseCountries(row.json);
     for (const code of chosen) {
-      if (!(code in map)) continue;
+      if (!(code in row.map)) continue;
       const arr = bucket.get(code) ?? [];
-      arr.push(map[code]);
+      arr.push(row.map[code]);
       bucket.set(code, arr);
     }
   }
 
   return {
     rangeHours: hours,
-    bucketMs,
+    bucketMs: baseBucket,
+    mode: "codes" as const,
     series: chosen.map((code) => ({
       code,
       points: [...buckets.entries()]
@@ -424,7 +494,15 @@ export default {
 
     // Per-country series for chart overlays: same buckets as /api/overview history.
     if (url.pathname === "/api/series") {
-      return json(await seriesFor(env, url.searchParams.get("hours"), url.searchParams.get("codes")));
+      return json(
+        await seriesFor(
+          env,
+          url.searchParams.get("hours"),
+          url.searchParams.get("codes"),
+          url.searchParams.get("all") === "1",
+          Math.min(24, Math.max(1, Number(url.searchParams.get("top")) || 10)),
+        ),
+      );
     }
 
     // Full-history dump for the daily GitHub Actions backup (see .github/workflows).

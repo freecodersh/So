@@ -179,7 +179,14 @@ Bun.serve({
         .filter(Boolean)
         .slice(0, 8);
       try {
-        return json(seriesFor(codes.length ? codes : null, hours));
+        return json(
+          seriesFor(
+            codes.length ? codes : null,
+            hours,
+            url.searchParams.get("all") === "1",
+            Math.min(24, Math.max(1, Number(url.searchParams.get("top")) || 10)),
+          ),
+        );
       } catch (err) {
         console.error("[api] series failed", err);
         return json({ error: "series failed" }, 500);

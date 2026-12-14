@@ -4,7 +4,7 @@
  * a browser. Run with `bun scripts/render-check.tsx`.
  */
 import { renderToStaticMarkup } from "react-dom/server";
-import { HistoryChart } from "../src/components/HistoryChart";
+import { HistoryChart, type StackData } from "../src/components/HistoryChart";
 import { Leaderboard } from "../src/components/Leaderboard";
 import { MixDonut } from "../src/components/MixDonut";
 import { Sparkline } from "../src/components/Sparkline";
@@ -78,31 +78,46 @@ checks.push(["chart has measured line", chart.includes("url(#lineGrad)")]);
 checks.push(["chart has estimate line", chart.includes("stroke-dasharray")]);
 checks.push(["chart has axis labels", chart.includes("<text")]);
 
-// stacked band mode: one area per country, plus the remainder band, on a zero axis
-const overlaySeries = data.countries.slice(0, 3).map((c, i) => ({
-  code: c.code,
-  points: data.history.map((h, j) => ({ t: h.t, v: Math.round(c.count * (0.9 + 0.05 * Math.sin(j + i))) })),
-}));
-const overlayChart = renderToStaticMarkup(
-  <HistoryChart history={data.history} range={24} overlays={overlaySeries} bands />,
+// stacked band mode: top countries plus "other", closing on the total line
+const topCodes = data.countries.slice(0, 10).map((c) => c.code);
+const stackData: StackData = {
+  codes: topCodes,
+  t: data.history.map((h) => h.t),
+  v: topCodes.map((_, i) => {
+    const base = data.countries[i]?.count ?? 100;
+    return data.history.map((_, j) => Math.round(base * (0.9 + 0.06 * Math.sin(j + i))));
+  }),
+  other: data.history.map((h, j) => {
+    const top = topCodes.reduce((sum, _, i) => {
+      const base = data.countries[i]?.count ?? 100;
+      return sum + Math.round(base * (0.9 + 0.06 * Math.sin(j + i)));
+    }, 0);
+    return Math.max(0, h.total - top);
+  }),
+};
+const stacked = renderToStaticMarkup(
+  <HistoryChart history={data.history} range={24} stack={stackData} />,
 );
 checks.push([
-  "bands draw one area per country",
-  (overlayChart.match(/data-band="(?!__rest)[A-Z]{2}"/g) ?? []).length === 3,
+  "bands draw one area per country plus other",
+  (stacked.match(/data-band="/g) ?? []).length === 11,
 ]);
-checks.push(["bands fill with country colours", /fill="#6fe3ff"/.test(overlayChart)]);
-checks.push(["bands close their area", (overlayChart.match(/ Z"/g) ?? []).length >= 3]);
-checks.push(["bands keep the total line on top", overlayChart.includes('class="total-line"')]);
-checks.push(["bands do not add a second axis", !overlayChart.includes('x="892"')]);
+checks.push(["bands name the remainder", stacked.includes('data-band="__other"')]);
+checks.push(["bands close their area", (stacked.match(/ Z"/g) ?? []).length >= 11]);
+checks.push(["bands keep the total line on top", stacked.includes('class="total-line"')]);
 
-// zero baseline only when bands are on
+// zero baseline only in stacked mode
 const axisTicks = (markup: string) =>
   [...markup.matchAll(/text-anchor="end"[^>]*>([^<]+)</g)].map((m) => m[1].trim());
-checks.push(["bands start the y axis at zero", axisTicks(overlayChart)[0].startsWith("0")]);
-checks.push([
-  "plain line keeps a zoomed axis",
-  !axisTicks(chart)[0].startsWith("0") || axisTicks(chart)[0] !== axisTicks(overlayChart)[0],
-]);
+checks.push(["bands start the y axis at zero", axisTicks(stacked)[0] === "0"]);
+checks.push(["plain line keeps a zoomed axis", axisTicks(chart)[0] !== "0"]);
+
+// clicking a band pins its share of the live total
+const focused = renderToStaticMarkup(
+  <HistoryChart history={data.history} range={24} stack={stackData} focus={topCodes[0]} />,
+);
+checks.push(["pinned band shows a percentage", /\d+\.\d%/.test(focused)]);
+checks.push(["pinned band labels the band itself", focused.includes("band-label") && focused.includes(topCodes[0])]);
 
 const board = renderToStaticMarkup(
   <Leaderboard countries={data.countries} countryCount={data.mix.countries} />,

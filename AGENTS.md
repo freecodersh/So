@@ -42,13 +42,20 @@ dashboard (history chart, spinning globe, country leaderboard, mix donut).
 - `.hero-main` is a "window onto the deep field": a left-to-right gradient keeps the
   text column near-opaque and lets the image glow through the right where only the
   reticle lives. Never darken the whole frame again — that read as a black page.
-- `/api/series?hours=&codes=` returns per-country points in the SAME buckets as
-  `/api/overview` history, so the overlay shares one x axis. With countries on, the chart
-  becomes a stacked area chart: each country is a band, a neutral "rest" band fills up to
-  the total, and the total line sits on top. The y axis switches to a true zero baseline
-  (popover-free, no second axis); with countries off it autoscales for small swings.
+- `/api/series?hours=&all=1&top=10` returns a compact matrix (codes x buckets) of the
+  top 10 countries plus `other`, on the SAME bucket grid as `/api/overview` history.
+  `other` is `total - sum(top)` so the stack closes exactly onto the total line. Long
+  ranges merge base buckets to stay under 220 columns (~1 kB payload).
+- Country stacking is ON by default (`overlayOn` starts true). Each band is an area;
+  the total line sits on top. Axis is zero-based while stacked, autoscaled when off.
   Band geometry is straight-edged on purpose — smoothing stacked areas lets one band
   slip under the next.
+- Clicking a band pins it: the rest dim, an in-band label shows "US 10.0%", and a
+  `.band-focus` line above the chart names the country, its share and its count. Band
+  hits resolve from the pointer's y position (`bandAt`) rather than the 1–2px path, so
+  thin bands are still easy to click, especially on a phone. That readout bar always
+  renders (idle hint) so selecting never shifts the chart.
+- Percentages come from the newest sample and sum to 100 across the 10 bands + other.
 - Extra visualisations: `Pulse.tsx` (270° load gauge with tick ring, floor/mean/ceiling
   readouts) and `CadenceStrip.tsx` (60-cell change histogram, accent for rises, red for
   drops). Both sit in the `.grid-trio` row with the donut.

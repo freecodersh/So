@@ -40,7 +40,30 @@ export async function refreshNow(): Promise<void> {
 
 export type CountrySeries = { code: string; points: { t: number; v: number }[] };
 
-/** Per-country time series for chart overlays. Aligned to the same buckets as history. */
+/** Top-N countries plus an aggregated remainder, as a compact matrix. */
+export type StackSeries = {
+  rangeHours: number | null;
+  bucketMs: number;
+  mode: "all";
+  codes: string[];
+  t: number[];
+  v: number[][];
+  other: number[];
+};
+
+/** Stacked country bands: top 10 by size, then everything else as "other". */
+export async function getStack(
+  range: Range,
+  top = 10,
+  signal?: AbortSignal,
+): Promise<StackSeries> {
+  const q = new URLSearchParams({ hours: range === "all" ? "all" : String(range), all: "1", top: String(top) });
+  const res = await fetch(`/api/series?${q}`, { signal, headers: { accept: "application/json" } });
+  if (!res.ok) throw new Error(`series ${res.status}`);
+  return (await res.json()) as StackSeries;
+}
+
+/** Per-country series for an explicit list of codes. */
 export async function getSeries(
   range: Range,
   codes?: string[],

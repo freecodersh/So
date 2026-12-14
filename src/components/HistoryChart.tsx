@@ -6,37 +6,61 @@ const W = 900;
 const H = 268;
 const PAD = { top: 16, right: 16, bottom: 26, left: 48 };
 
-export type OverlaySeries = { code: string; points: { t: number; v: number }[] };
+/** One stacked series: top countries plus the aggregated remainder. */
+export type StackData = {
+  codes: string[];
+  t: number[];
+  v: number[][];
+  other: number[];
+};
 
 type Props = {
   history: HistoryPoint[];
   range: Range;
-  overlays?: OverlaySeries[];
-  /** Stack country series as area bands under the total line, zero-based axis. */
-  bands?: boolean;
+  stack?: StackData | null;
+  /** Country code (or "__other") the reader is inspecting. */
+  focus?: string | null;
+  onFocus?: (code: string | null) => void;
 };
 
-/** Distinct band colours for country overlays, independent of the accent palette. */
-export const OVERLAY_COLORS = ["#6fe3ff", "#ffc46b", "#ff8ec4", "#5ef2b0", "#bda4ff", "#ff9270"];
+/** Band colours, ordered to stay distinguishable from their neighbours. */
+export const BAND_COLORS = [
+  "#6fe3ff",
+  "#ffc46b",
+  "#ff8ec4",
+  "#5ef2b0",
+  "#bda4ff",
+  "#ff9270",
+  "#7fb2ff",
+  "#e8d96b",
+  "#c78bff",
+  "#4fd6b8",
+];
 
-const OTHER_COLOR = "#7c8ea6";
+export const OTHER_CODE = "__other";
+export const OTHER_COLOR = "#6b7f96";
 
-export const colorForIndex = (i: number) => OVERLAY_COLORS[i % OVERLAY_COLORS.length];
+export const bandColor = (code: string, codes: string[]) =>
+  code === OTHER_CODE
+    ? OTHER_COLOR
+    : BAND_COLORS[Math.max(0, codes.indexOf(code)) % BAND_COLORS.length];
 
-export function HistoryChart({ history, range, overlays = [], bands = false }: Props) {
+export function HistoryChart({ history, range, stack = null, focus = null, onFocus }: Props) {
   const [hover, setHover] = useState<number | null>(null);
+  const [hoverBand, setHoverBand] = useState<string | null>(null);
 
   const model = useMemo(() => {
     if (history.length === 0) return null;
     const t0 = history[0].t;
     const t1 = Math.max(history[history.length - 1].t, t0 + 3_600_000);
     const values = history.map((p) => p.total);
+    const codes = stack?.codes ?? [];
+    const stacking = codes.length > 0;
 
-    // Bands need a shared, honest zero baseline so areas are comparable; the plain
-    // line keeps its zoomed scale for reading small swings.
+    // A stack needs an honest zero baseline; the plain line zooms for small swings.
     let lo = 0;
     let hi = Math.max(...values);
-    if (bands) {
+    if (stacking) {
       hi = Math.max(1, hi) * 1.06;
     } else {
       const min = Math.min(...values);
@@ -66,59 +90,99 @@ export function HistoryChart({ history, range, overlays = [], bands = false }: P
       points[points.length - 1].px
     },${H - PAD.bottom} L${points[0].px},${H - PAD.bottom} Z`;
 
-    // Per-country values aligned to each history point. Series share the same
-    // five-minute buckets as the total, so an exact timestamp match is normal.
-    const lookups = overlays.map((s) => {
-      const map = new Map<number, number>();
-      for (const p of s.points) map.set(p.t, p.v);
-      return { code: s.code, map, pts: s.points };
-    });
-
-    const valueAt = (map: Map<number, number>, t: number) => {
-      const exact = map.get(t);
-      if (exact !== undefined) return exact;
-      let best = 0;
-      let dist = Infinity;
-      for (const [pt, v] of map) {
-        const d = Math.abs(pt - t);
-        if (d < dist) {
-          dist = d;
-          best = v;
+    // Align the matrix onto the history grid: exact bucket matches are the norm,
+    // with a nearest-bucket fallback for merged long ranges.
+    const rows: { vals: number[]; other: number; total: number }[] = [];
+    if (stacking && stack) {
+      const times = stack.t;
+      for (const h of history) {
+        let idx = times.indexOf(h.t);
+        if (idx < 0) {
+          let dist = Infinity;
+          times.forEach((tt, i) => {
+            const d = Math.abs(tt - h.t);
+            if (d < dist) {
+              dist = d;
+              idx = i;
+            }
+          });
+          if (dist > 15 * 60_000) idx = -1;
         }
+        const vals = idx >= 0 ? stack.v.map((row) => row[idx] ?? 0) : codes.map(() => 0);
+        const other = idx >= 0 ? (stack.other[idx] ?? 0) : 0;
+        rows.push({ vals, other, total: h.total });
       }
-      return dist <= 15 * 60_000 ? best : 0;
-    };
+    }
 
-    // Cumulative stack per point, plus the remainder band so the stack meets the
-    // total line instead of stopping short.
-    const stack = history.map((h) => {
-      const vals = lookups.map((l) => valueAt(l.map, h.t));
-      const sum = vals.reduce((a, b) => a + b, 0);
-      const rest = Math.max(0, h.total - sum);
-      return { t: h.t, vals, rest, sum, total: h.total };
-    });
-
-    const bandGeom = lookups.map((l, k) => {
-      const cum = (i: number) =>
-        stack[i].vals.slice(0, k).reduce((a, b) => a + b, 0);
-      const top = stack.map((_, i) => cum(i) + stack[i].vals[k]);
-      const bot = stack.map((_, i) => cum(i));
-      return { code: l.code, top, bot };
-    });
-
-    const restGeom = {
-      top: stack.map((s) => s.sum + s.rest),
-      bot: stack.map((s) => s.sum),
-    };
-
-    /** Straight-edged band: smoothing stacked areas can push one under the next. */
+    /** Straight-edged band: smoothing stacked areas lets one slip under the next. */
     const bandPath = (top: number[], bot: number[]) => {
-      const up = points.map((p, i) => `${i === 0 ? "M" : "L"}${p.px.toFixed(1)},${y(top[i]).toFixed(1)}`);
+      const up = points.map(
+        (p, i) => `${i === 0 ? "M" : "L"}${p.px.toFixed(1)},${y(top[i]).toFixed(1)}`,
+      );
       const down = points
         .map((p, i) => ({ p, i }))
         .reverse()
         .map(({ p, i }) => `L${p.px.toFixed(1)},${y(bot[i]).toFixed(1)}`);
       return `${up.join(" ")} ${down.join(" ")} Z`;
+    };
+
+    const cum = (rowIndex: number, upTo: number) =>
+      rows[rowIndex].vals.slice(0, upTo).reduce((a, b) => a + b, 0);
+
+    const bands = codes.map((code, k) => {
+      const top = rows.map((_, i) => cum(i, k + 1));
+      const bot = rows.map((_, i) => cum(i, k));
+      const last = rows.length ? rows[rows.length - 1] : null;
+      const value = last ? last.vals[k] : 0;
+      return {
+        code,
+        color: BAND_COLORS[k % BAND_COLORS.length],
+        d: bandPath(top, bot),
+        value,
+        topV: top.length ? top[top.length - 1] : 0,
+        botV: bot.length ? bot[bot.length - 1] : 0,
+        share: last && last.total ? value / last.total : 0,
+      };
+    });
+
+    // "Other" closes the stack onto the total line.
+    const otherBand = {
+      code: OTHER_CODE,
+      color: OTHER_COLOR,
+      d: bandPath(
+        rows.map((row) => row.total),
+        rows.map((_, i) => cum(i, codes.length)),
+      ),
+      value: rows.length ? rows[rows.length - 1].other : 0,
+      topV: rows.length ? rows[rows.length - 1].total : 0,
+      botV: rows.length ? cum(rows.length - 1, codes.length) : 0,
+      share: rows.length && rows[rows.length - 1].total
+        ? rows[rows.length - 1].other / rows[rows.length - 1].total
+        : 0,
+    };
+
+    /** Band under a point in chart space — thin areas are hard to hit exactly. */
+    const bandAt = (px: number, py: number): string | null => {
+      if (!stacking || rows.length === 0) return null;
+      let idx = 0;
+      let dist = Infinity;
+      points.forEach((p, i) => {
+        const d = Math.abs(p.px - px);
+        if (d < dist) {
+          dist = d;
+          idx = i;
+        }
+      });
+      const row = rows[idx];
+      const value = lo + (1 - (py - PAD.top) / (H - PAD.top - PAD.bottom)) * (hi - lo);
+      let bot = 0;
+      for (let k = 0; k < codes.length; k += 1) {
+        const top = bot + (row.vals[k] ?? 0);
+        if (value >= bot && value <= top) return codes[k];
+        bot = top;
+      }
+      if (value >= bot && value <= row.total) return OTHER_CODE;
+      return null;
     };
 
     return {
@@ -133,16 +197,13 @@ export function HistoryChart({ history, range, overlays = [], bands = false }: P
       t1,
       lo,
       hi,
-      stack,
-      bands: bandGeom.map((b, k) => ({
-        code: b.code,
-        color: colorForIndex(k),
-        d: bandPath(b.top, b.bot),
-        last: b.top[b.top.length - 1] - b.bot[b.bot.length - 1],
-      })),
-      other: { d: bandPath(restGeom.top, restGeom.bot), last: restGeom.top[restGeom.top.length - 1] - restGeom.bot[restGeom.bot.length - 1] },
+      stacking,
+      rows,
+      bands,
+      otherBand,
+      bandAt,
     };
-  }, [history, overlays, bands]);
+  }, [history, stack]);
 
   if (!model) {
     return (
@@ -153,11 +214,23 @@ export function HistoryChart({ history, range, overlays = [], bands = false }: P
   }
 
   const active = hover !== null ? model.points[hover] : null;
-  const activeStack = hover !== null ? model.stack[hover] : null;
+  const activeRow = hover !== null && model.stacking ? model.rows[hover] : null;
+  const focusBand = focus
+    ? focus === OTHER_CODE
+      ? model.otherBand
+      : model.bands.find((b) => b.code === focus)
+    : null;
+
+  const toChart = (event: { clientX: number; clientY: number; currentTarget: SVGSVGElement }) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    return {
+      x: ((event.clientX - rect.left) / rect.width) * W,
+      y: ((event.clientY - rect.top) / rect.height) * H,
+    };
+  };
 
   const onMove = (event: PointerEvent<SVGSVGElement>) => {
-    const rect = (event.currentTarget as SVGSVGElement).getBoundingClientRect();
-    const relX = ((event.clientX - rect.left) / rect.width) * W;
+    const { x: relX, y: relY } = toChart(event);
     let best = 0;
     let bestDist = Infinity;
     model.points.forEach((p, i) => {
@@ -168,7 +241,21 @@ export function HistoryChart({ history, range, overlays = [], bands = false }: P
       }
     });
     setHover(best);
+    setHoverBand(model.bandAt(relX, relY));
   };
+
+  /** A click anywhere inside a band pins it. Clicks on empty space are ignored so a
+   *  near-miss never clears the readout by accident; the × does that. */
+  const onClick = (event: React.MouseEvent<SVGSVGElement>) => {
+    const { x: relX, y: relY } = toChart(event);
+    const code = model.bandAt(relX, relY);
+    if (!code) return;
+    onFocus?.(code === focus ? null : code);
+  };
+
+  const pick = (code: string) => () => onFocus?.(focus === code ? null : code);
+
+  const pct = (share: number) => `${(share * 100).toFixed(1)}%`;
 
   return (
     <div className="chart-wrap">
@@ -176,16 +263,21 @@ export function HistoryChart({ history, range, overlays = [], bands = false }: P
         viewBox={`0 0 ${W} ${H}`}
         role="img"
         aria-label={
-          bands
-            ? "Live builders over time with countries stacked as area bands"
+          model.stacking
+            ? "Live builders over time, with the top countries stacked as area bands"
             : "Live builders over time"
         }
         onPointerMove={onMove}
-        onPointerLeave={() => setHover(null)}
+        onPointerLeave={() => {
+          setHover(null);
+          setHoverBand(null);
+        }}
+        onClick={onClick}
+        style={{ cursor: model.stacking ? "pointer" : undefined }}
       >
         <defs>
           <linearGradient id="areaFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="var(--accent)" stopOpacity={bands ? "0.1" : "0.28"} />
+            <stop offset="0%" stopColor="var(--accent)" stopOpacity={model.stacking ? "0.1" : "0.28"} />
             <stop offset="70%" stopColor="var(--accent-2)" stopOpacity="0.05" />
             <stop offset="100%" stopColor="var(--accent-2)" stopOpacity="0" />
           </linearGradient>
@@ -240,39 +332,57 @@ export function HistoryChart({ history, range, overlays = [], bands = false }: P
           </text>
         ))}
 
-        {!bands && <path d={model.area} fill="url(#areaFill)" />}
+        {!model.stacking && <path d={model.area} fill="url(#areaFill)" />}
 
-        {/* stacked country bands, drawn bottom-up so each sits on the previous */}
-        {bands && (
+        {/* stacked bands; clicking one pins its share of the live total */}
+        {model.stacking && (
           <g className="bands">
-            {model.bands.map((b) => (
-              <path
-                key={b.code}
-                d={b.d}
-                fill={b.color}
-                fillOpacity="0.34"
-                stroke={b.color}
-                strokeOpacity="0.85"
-                strokeWidth="1.1"
-                strokeLinejoin="round"
-                vectorEffect="non-scaling-stroke"
-                data-band={b.code}
-              />
-            ))}
-            {model.other.last > 0.5 && (
-              <path
-                d={model.other.d}
-                fill={OTHER_COLOR}
-                fillOpacity="0.16"
-                stroke={OTHER_COLOR}
-                strokeOpacity="0.42"
-                strokeWidth="1"
-                strokeLinejoin="round"
-                vectorEffect="non-scaling-stroke"
-                data-band="__rest"
-              />
-            )}
+            {[...model.bands, model.otherBand].map((b) => {
+              const dim = focus !== null && focus !== b.code;
+              const lit = focus === b.code || hoverBand === b.code;
+              return (
+                <path
+                  key={b.code}
+                  d={b.d}
+                  fill={b.color}
+                  fillOpacity={dim ? 0.1 : lit ? 0.55 : 0.36}
+                  stroke={b.color}
+                  strokeOpacity={dim ? 0.18 : 0.9}
+                  strokeWidth={lit ? 1.6 : 1}
+                  strokeLinejoin="round"
+                  vectorEffect="non-scaling-stroke"
+                  data-band={b.code}
+                  className="band"
+                  style={{ pointerEvents: "none" }}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`${b.code === OTHER_CODE ? "Other countries" : b.code}, ${pct(b.share)} of live`}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") pick(b.code)();
+                  }}
+                />
+              );
+            })}
           </g>
+        )}
+
+        {model.stacking && focusBand && (
+          <text
+            className="band-label"
+            x={W - PAD.right - 6}
+            y={(model.y(focusBand.topV) + model.y(focusBand.botV)) / 2 + 3.5}
+            textAnchor="end"
+            fontSize="10"
+            fontFamily="var(--mono)"
+            fontWeight="700"
+            letterSpacing="0.06em"
+            fill={focusBand.color}
+            stroke="var(--panel-solid)"
+            strokeWidth="3"
+            paintOrder="stroke"
+          >
+            {focusBand.code === OTHER_CODE ? "OTHER" : focusBand.code} {pct(focusBand.share)}
+          </text>
         )}
 
         {model.seededPoints.length > 1 && (
@@ -297,7 +407,7 @@ export function HistoryChart({ history, range, overlays = [], bands = false }: P
           className="total-line"
         />
 
-        {!bands &&
+        {!model.stacking &&
           model.points.map((p, i) =>
             p.seeded ? null : (
               <circle
@@ -344,20 +454,18 @@ export function HistoryChart({ history, range, overlays = [], bands = false }: P
         >
           {nf.format(active.total)} live
           <small>{clock(active.t, true)}</small>
-          {bands && activeStack && (
+          {model.stacking && activeRow && (
             <span className="tip-list">
               {model.bands.map((b, i) => (
-                <span key={b.code}>
+                <span key={b.code} className={focus && focus !== b.code ? "faded" : undefined}>
                   <i style={{ background: b.color }} />
-                  {b.code} {nf.format(activeStack.vals[i] ?? 0)}
+                  {b.code} {pct(activeRow.total ? (activeRow.vals[i] ?? 0) / activeRow.total : 0)}
                 </span>
               ))}
-              {activeStack.rest > 0.5 && (
-                <span>
-                  <i style={{ background: OTHER_COLOR }} />
-                  rest {nf.format(activeStack.rest)}
-                </span>
-              )}
+              <span className={focus && focus !== OTHER_CODE ? "faded" : undefined}>
+                <i style={{ background: OTHER_COLOR }} />
+                other {pct(activeRow.total ? activeRow.other / activeRow.total : 0)}
+              </span>
             </span>
           )}
         </div>
