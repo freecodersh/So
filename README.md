@@ -34,7 +34,19 @@ bun run dev        # API on :8787 + Vite on :3000
 `bun run build` produces `dist/`. `bun run check` typechecks and renders the real
 components server-side (no browser needed).
 
-## Deploy to Cloudflare (keeps sampling while you sleep)
+## Deploy by connecting the repo (no token, no SQL)
+
+Cloudflare can build and deploy straight from this GitHub repo:
+
+1. Dashboard → **Workers & Pages** → **Create** → **Connect to Git** → pick `So`.
+2. Build command: `bun run build` · Deploy command: `bunx wrangler deploy`.
+3. Deploy. The first request creates the D1 tables automatically (`ensureSchema`),
+   so there is no SQL to paste anywhere.
+
+`wrangler.jsonc` already names the database (`96cc3a36-…`) and the hourly cron, so
+bindings and sampling come from the repo. Every push to `main` redeploys.
+
+## Deploy from the command line (keeps sampling while you sleep)
 
 No API token is needed in this repo. Either deploy through Freecode's Publish
 button, or from a machine where you are logged in to Wrangler:
@@ -44,7 +56,7 @@ button, or from a machine where you are logged in to Wrangler:
 bunx wrangler d1 create freebuff-live
 # 2. paste the id it prints into wrangler.jsonc
 bun run set-db 1a2b3c4d-1111-2222-3333-9f8e7d6c5b4a
-# 3. create the tables in the remote database
+# 3. (optional) tables — the Worker also creates them on first run
 bunx wrangler d1 execute freebuff-live --remote --file=worker/schema.sql
 # 4. deploy
 bun run deploy
@@ -78,3 +90,5 @@ scripts/render-check.tsx  component smoke check, no browser
   the workspace sleeps; the Worker keeps going.
 - The first release shipped a synthetic 72-hour backfill. It is removed now — every
   stored point is a real measurement.
+- The Worker runs idempotent DDL once per isolate, so a fresh database works with no
+  manual schema step.

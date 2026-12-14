@@ -26,6 +26,39 @@ export type LivePayload = {
 
 const hourBucket = (ms: number) => Math.floor(ms / HOUR) * HOUR;
 
+const SCHEMA = [
+  `CREATE TABLE IF NOT EXISTS snapshots (
+     id INTEGER PRIMARY KEY AUTOINCREMENT,
+     bucket INTEGER NOT NULL UNIQUE,
+     taken_at INTEGER NOT NULL,
+     total INTEGER NOT NULL,
+     seeded INTEGER NOT NULL DEFAULT 0
+   )`,
+  `CREATE INDEX IF NOT EXISTS snapshots_bucket ON snapshots(bucket)`,
+  `CREATE TABLE IF NOT EXISTS country_counts (
+     snapshot_id INTEGER NOT NULL,
+     code TEXT NOT NULL,
+     count INTEGER NOT NULL,
+     PRIMARY KEY (snapshot_id, code)
+   )`,
+  `CREATE INDEX IF NOT EXISTS country_counts_code ON country_counts(code)`,
+];
+
+let schemaReady: Promise<void> | null = null;
+
+/** Idempotent DDL, run once per isolate so a fresh D1 needs no manual SQL step. */
+export function ensureSchema(env: Env): Promise<void> {
+  if (!schemaReady) {
+    schemaReady = (async () => {
+      for (const statement of SCHEMA) await env.DB.prepare(statement).run();
+    })().catch((err) => {
+      schemaReady = null;
+      throw err;
+    });
+  }
+  return schemaReady;
+}
+
 async function fetchUpstream(url: string): Promise<LivePayload | null> {
   try {
     const res = await fetch(url, {
@@ -46,6 +79,7 @@ async function fetchUpstream(url: string): Promise<LivePayload | null> {
 
 /** Stores a sample unless this clock hour already has one. Returns the saved total. */
 export async function sample(env: Env, payload: LivePayload, now = Date.now()) {
+  await ensureSchema(env);
   const bucket = hourBucket(now);
   const existing = await env.DB.prepare("SELECT id FROM snapshots WHERE bucket = ?")
     .bind(bucket)
@@ -84,6 +118,7 @@ export async function sample(env: Env, payload: LivePayload, now = Date.now()) {
 }
 
 async function overview(env: Env, range: string | null) {
+  await ensureSchema(env);
   const wantsAll = range === "all";
   const hours = wantsAll ? null : Math.max(3, Number(range) || 24);
 
