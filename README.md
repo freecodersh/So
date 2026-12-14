@@ -36,14 +36,22 @@ components server-side (no browser needed).
 
 ## Deploy to Cloudflare (keeps sampling while you sleep)
 
+No API token is needed in this repo. Either deploy through Freecode's Publish
+button, or from a machine where you are logged in to Wrangler:
+
 ```sh
-bunx wrangler login
-bunx wrangler d1 create freebuff-live          # copy the database_id it prints
-# put that id into wrangler.jsonc → d1_databases[0].database_id
+# 1. one free database (dashboard → Storage & Databases → D1, or:)
+bunx wrangler d1 create freebuff-live
+# 2. paste the id it prints into wrangler.jsonc
+bun run set-db 1a2b3c4d-1111-2222-3333-9f8e7d6c5b4a
+# 3. create the tables in the remote database
 bunx wrangler d1 execute freebuff-live --remote --file=worker/schema.sql
-bun run build
-bunx wrangler deploy
+# 4. deploy
+bun run deploy
 ```
+
+`database_id: "local-dev-db"` is the local-development placeholder; it must be
+replaced with a real id before a remote deploy.
 
 The cron trigger `0 * * * *` is declared in `wrangler.jsonc`, so no always-on server
 is needed. Local testing without an account:

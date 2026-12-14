@@ -14,7 +14,8 @@
     "check": "tsc -b && bun scripts/render-check.tsx",
     "deploy": "bun run build && wrangler deploy",
     "db:local": "wrangler d1 execute freebuff-live --local --file=worker/schema.sql",
-    "worker:dev": "wrangler dev --local --ip 127.0.0.1 --port 8790"
+    "worker:dev": "wrangler dev --local --ip 127.0.0.1 --port 8790",
+    "set-db": "bun scripts/set-db.ts"
   },
   "dependencies": {
     "react": "^19.3.1",

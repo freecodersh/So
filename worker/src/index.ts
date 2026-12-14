@@ -205,6 +205,12 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
 
+    // An assets-only deploy (no D1 bound yet) should still show the shell and a
+    // readable message instead of a 500.
+    if (url.pathname.startsWith("/api/") && !env.DB) {
+      return json({ error: "D1 not configured — see README (wrangler d1 create freebuff-live)" }, 503);
+    }
+
     if (url.pathname === "/api/overview") {
       // A visit between cron runs still gets a fresh headline value.
       const payload = await fetchUpstream(env.UPSTREAM ?? UPSTREAM);
