@@ -1,9 +1,9 @@
 /**
  * Freebuff Live Observatory — Cloudflare Worker.
  *
- * - cron trigger: fetches freebuff.com/api/live every 5 minutes. The total is stored
- *   every 5 minutes; the country breakdown is stored once per hour (writing 154
- *   country rows 288x/day would exhaust the free D1 write quota).
+ * - cron trigger: fetches freebuff.com/api/live every 5 minutes and stores the total
+ *   plus the full country breakdown for that slot (~90k rows/day of the 100k free
+ *   D1 write allowance).
  * - fetch: serves the built dashboard from ./dist + a small read API
  *
  * The upstream endpoint sends no CORS headers, so the browser can never call it
@@ -28,7 +28,7 @@ export type LivePayload = {
 
 const SLOT = 5 * 60_000;
 const slotBucket = (ms: number) => Math.floor(ms / SLOT) * SLOT;
-const hourStart = (ms: number) => Math.floor(ms / HOUR) * HOUR;
+
 
 /** Chart resolution follows the span so "all" stays a few hundred points. */
 const bucketFor = (spanMs: number) =>
@@ -85,10 +85,7 @@ async function fetchUpstream(url: string): Promise<LivePayload | null> {
   }
 }
 
-/**
- * Stores one row per 5-minute slot. Country rows are only written when the current
- * hour has none yet, which keeps daily writes around 8k on the free plan.
- */
+/** Stores one row per 5-minute slot, including the full country breakdown. */
 export async function sample(env: Env, payload: LivePayload, now = Date.now()) {
   await ensureSchema(env);
   const bucket = slotBucket(now);
@@ -106,19 +103,6 @@ export async function sample(env: Env, payload: LivePayload, now = Date.now()) {
     .bind(bucket)
     .first<{ id: number }>();
   if (!id) return null;
-
-  const hour = hourStart(now);
-  const hourHasCountries = await env.DB.prepare(
-    `SELECT s.id FROM snapshots s JOIN country_counts cc ON cc.snapshot_id = s.id
-     WHERE s.taken_at >= ? AND s.taken_at < ? LIMIT 1`,
-  )
-    .bind(hour, hour + HOUR)
-    .first<{ id: number }>();
-
-  if (hourHasCountries) {
-    console.log(`[poll] saved total ${total} (slot ${bucket}); country breakdown already stored this hour`);
-    return total;
-  }
 
   const countries = payload.countries
     .filter((c) => c && typeof c.countryCode === "string" && Number.isFinite(c.count))
@@ -155,7 +139,7 @@ async function overview(env: Env, range: string | null) {
     "SELECT id, taken_at AS takenAt, total FROM snapshots ORDER BY bucket DESC LIMIT 1",
   ).first<{ id: number; takenAt: number; total: number }>();
 
-  const [previous, historyRows, countryRows, totals, allTime] = await Promise.all([
+  const [previous, historyRows, countryRows, realCountries, totals, allTime] = await Promise.all([
     env.DB.prepare("SELECT id, total FROM snapshots ORDER BY bucket DESC LIMIT 1 OFFSET 1").first<{
       id: number;
       total: number;
@@ -173,6 +157,10 @@ async function overview(env: Env, range: string | null) {
     )
       .bind(TOP + 2)
       .all<{ code: string; count: number }>(),
+    env.DB.prepare(
+      `SELECT COUNT(*) AS n, SUM(count) AS sum FROM country_counts
+       WHERE snapshot_id = (SELECT MAX(snapshot_id) FROM country_counts)`,
+    ).first<{ n: number; sum: number }>(),
     env.DB.prepare(
       "SELECT COUNT(*) AS samples, MIN(total) AS low, MAX(total) AS high, ROUND(AVG(total)) AS avg, MIN(taken_at) AS firstAt FROM snapshots WHERE taken_at >= ?",
     )
@@ -192,7 +180,8 @@ async function overview(env: Env, range: string | null) {
 
   const countries = countryRows.results ?? [];
   const sparkBucket = hours === null ? 6 * HOUR : HOUR;
-  const sum = countries.reduce((acc, c) => acc + c.count, 0) || 1;
+  const countryCount = realCountries?.n ?? countries.length;
+  const sum = realCountries?.sum ?? (countries.reduce((acc, c) => acc + c.count, 0) || 1);
   const total = latest?.total ?? 0;
 
   const top = countries.slice(0, TOP);
@@ -240,7 +229,7 @@ async function overview(env: Env, range: string | null) {
     },
     collection: { samples: allTime?.n ?? 0, firstAt: allTime?.firstAt ?? null, seeded: 0 },
     mix: {
-      countries: countries.length,
+      countries: countryCount,
       topShare:
         ([...countries]
           .sort((a, b) => b.count - a.count)
@@ -248,10 +237,66 @@ async function overview(env: Env, range: string | null) {
           .reduce((acc, c) => acc + c.count, 0) /
           sum) *
         100,
-      others: Math.max(0, countries.length - TOP),
+      others: Math.max(0, countryCount - TOP),
     },
     rangeHours: hours,
   };
+}
+
+const CHUNK = 400;
+
+/** Everything ever stored, in compact form. Streams no data, just builds one JSON doc. */
+async function exportAll(env: Env): Promise<Response> {
+  await ensureSchema(env);
+  const out: { t: number; total: number; c?: Record<string, number> }[] = [];
+  let cursor = 0;
+
+  for (;;) {
+    const rows = await env.DB.prepare(
+      `SELECT id, taken_at AS t, total FROM snapshots WHERE id > ? ORDER BY id ASC LIMIT ?`,
+    )
+      .bind(cursor, CHUNK)
+      .all<{ id: number; t: number; total: number }>();
+    const batch = rows.results ?? [];
+    if (batch.length === 0) break;
+    cursor = batch[batch.length - 1].id;
+
+    const ids = batch.map((b) => b.id);
+    const placeholders = ids.map(() => "?").join(",");
+    const counts = await env.DB.prepare(
+      `SELECT snapshot_id AS id, code, count FROM country_counts WHERE snapshot_id IN (${placeholders})`,
+    )
+      .bind(...ids)
+      .all<{ id: number; code: string; count: number }>();
+
+    const byId = new Map<number, Record<string, number>>();
+    for (const c of counts.results ?? []) {
+      const map = byId.get(c.id) ?? {};
+      map[c.code] = c.count;
+      byId.set(c.id, map);
+    }
+
+    for (const row of batch) {
+      const countries = byId.get(row.id);
+      out.push(countries ? { t: row.t, total: row.total, c: countries } : { t: row.t, total: row.total });
+    }
+    if (batch.length < CHUNK) break;
+  }
+
+  const body = JSON.stringify({
+    generatedAt: new Date().toISOString(),
+    source: "https://freebuff.com/api/live",
+    interval: "5m",
+    samples: out,
+  });
+
+  return new Response(body, {
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "content-disposition": 'attachment; filename="freebuff-live-export.json"',
+      "cache-control": "no-store",
+    },
+  });
 }
 
 const json = (data: unknown, status = 200) =>
@@ -281,6 +326,11 @@ export default {
       const payload = await fetchUpstream(env.UPSTREAM ?? UPSTREAM);
       if (payload) await sample(env, payload);
       return json(await overview(env, url.searchParams.get("hours")));
+    }
+
+    // Full-history dump for the daily GitHub Actions backup (see .github/workflows).
+    if (url.pathname === "/api/export") {
+      return exportAll(env);
     }
 
     if (url.pathname === "/api/health") {

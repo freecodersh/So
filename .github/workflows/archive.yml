@@ -1,0 +1,66 @@
+name: Daily data backup
+
+# Pulls the complete history out of D1 and commits it to this repo, so the archive
+# exists independently of Cloudflare. No secrets: /api/export is public data.
+on:
+  schedule:
+    - cron: "17 3 * * *" # once a day, 03:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-data-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Download full history
+        run: |
+          set -euo pipefail
+          mkdir -p archive
+          url="https://so.freecoder-32a.workers.dev/api/export"
+          code=$(curl -sS -m 120 -o /tmp/export.json -w "%{http_code}" "$url")
+          echo "HTTP $code, $(wc -c < /tmp/export.json) bytes"
+          test "$code" = "200"
+          node -e '
+            const fs = require("fs");
+            const raw = fs.readFileSync("/tmp/export.json", "utf8");
+            const data = JSON.parse(raw);
+            if (!Array.isArray(data.samples) || data.samples.length === 0) {
+              console.error("export contained no samples");
+              process.exit(1);
+            }
+            const lines = data.samples.map((s) => JSON.stringify(s));
+            fs.writeFileSync("archive/live.jsonl", lines.join("\n") + "\n");
+            const meta = {
+              generatedAt: data.generatedAt,
+              interval: data.interval,
+              samples: data.samples.length,
+              first: data.samples[0].t,
+              last: data.samples[data.samples.length - 1].t,
+              latestTotal: data.samples[data.samples.length - 1].total,
+            };
+            fs.writeFileSync("archive/meta.json", JSON.stringify(meta, null, 2) + "\n");
+            console.log(JSON.stringify(meta));
+          '
+          gzip -9 -c archive/live.jsonl > archive/live.jsonl.gz
+
+      - name: Commit if changed
+        run: |
+          set -euo pipefail
+          git config user.name "freebuff-archive-bot"
+          git config user.email "archive@users.noreply.github.com"
+          git add archive
+          if git diff --cached --quiet; then
+            echo "no new samples today"
+            exit 0
+          fi
+          samples=$(node -e 'console.log(require("./archive/meta.json").samples)')
+          git commit -q -m "Archive: ${samples} samples ($(date -u +%Y-%m-%d))"
+          git push

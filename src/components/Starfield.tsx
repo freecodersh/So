@@ -33,6 +33,7 @@ export function Starfield() {
     let shooting: { x: number; y: number; vx: number; vy: number; life: number } | null = null;
     let nextShoot = 3000 + Math.random() * 6000;
     const pointer = { x: 0, y: 0, tx: 0, ty: 0 };
+    const isLight = () => document.documentElement.dataset.theme === "light";
 
     const build = () => {
       dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -77,12 +78,13 @@ export function Starfield() {
         const py = star.y + pointer.y * (6 + star.depth * 18);
         ctx.beginPath();
         ctx.arc(px, py, star.r, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(${star.hue},${(0.3 + star.depth * 0.55) * twinkle})`;
+        const alpha = (0.3 + star.depth * 0.55) * twinkle * (isLight() ? 0.85 : 1);
+        ctx.fillStyle = `rgba(${star.hue},${alpha})`;
         ctx.fill();
         if (star.r > 1.15) {
           ctx.beginPath();
           ctx.arc(px, py, star.r * 3.4, 0, Math.PI * 2);
-          ctx.fillStyle = `rgba(${star.hue},${0.07 * twinkle})`;
+          ctx.fillStyle = `rgba(${star.hue},${(isLight() ? 0.06 : 0.08) * twinkle})`;
           ctx.fill();
         }
       }

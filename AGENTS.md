@@ -15,18 +15,23 @@ dashboard (history chart, spinning globe, country leaderboard, mix donut).
 - `wrangler.jsonc` — D1 binding `DB`, assets binding `ASSETS`, cron `0 * * * *`.
 - `src/` — React 19 dashboard. `src/data/countries.ts` holds ISO2 → name/lat/lon.
 - `src/components/Starfield.tsx` — fixed canvas: parallax sparkles, twinkle, shooting stars.
-- Visual direction is **light mode space**: pale nebula wash, frosted white cards, indigo
-  (`#6d5efc`) → cyan (`#06b6d4`) gradients. Accent vars live at the top of `src/index.css`.
+- `src/lib/theme.ts` — dark-by-default theme, persisted in localStorage, sets
+  `data-theme` on `<html>`; every colour is a CSS variable in `src/index.css`.
+- `.github/workflows/archive.yml` — daily `/api/export` backup into `archive/`
+  (jsonl + gzip + meta), commits only when data changed. No secrets needed.
+- Visual direction: **dark space by default** — deep navy, aurora nebula, glowing planet
+  with orbit rings, cyan (`#7ff0ff`) → violet (`#b39cff`) → pink (`#ff8ec4`) accents.
+  Light mode is a full variable override at the top of `src/index.css`.
 
 ## Decisions worth remembering
 
 - **Upstream payload is the only real source.** `/api/live` returns `totalLiveUsers`,
   `countries[{countryCode,count}]`, `generatedAt`. Cache is 60s, so polling once a
   minute for the headline is fine.
-- **Sampling is 5-minute totals, hourly countries.** One `snapshots` row per 5-minute
-  slot (`slotBucket`); `country_counts` rows only when the hour has none
-  (`hourHasCountries`). Storing 155 country rows every 5 min would be ~89k writes/day
-  against a 100k free D1 limit, so the hybrid keeps it near 8k.
+- **Sampling is one row per 5-minute slot, including every country.** The owner asked
+  for full 5-minute fidelity and accepted the quota risk: ~90k rows written/day
+  (288 slots x ~155 countries + index writes) against 100k/day free. If writes start
+  failing, widen `SLOT` to 10 min or lower `TOP`.
 - **First run seeds 72h of _estimated_ backfill** (`snapshots.seeded = 1`, deterministic
   PRNG) so the chart has a shape on day one. The UI draws estimates as a dashed cyan
   line and the tooltip says "estimated". Real samples append over them. Seeding is

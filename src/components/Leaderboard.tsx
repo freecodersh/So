@@ -40,7 +40,7 @@ export function Leaderboard({ countries, countryCount }: Props) {
           <span>Country</span>
           <span>Share of live</span>
           <span>Live</span>
-          <span>Δ hr</span>
+          <span>Δ 5m</span>
           <span>48h</span>
         </div>
         {rows.map((row, i) => {

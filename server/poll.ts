@@ -1,7 +1,6 @@
-import { hourHasCountries, latestSnapshot, saveSnapshot } from "./db";
+import { latestSnapshot, saveSnapshot } from "./db";
 
 export const UPSTREAM = "https://freebuff.com/api/live";
-const HOUR = 3_600_000;
 
 export type LivePayload = {
   totalLiveUsers: number;
@@ -41,7 +40,6 @@ async function fetchUpstream(): Promise<LivePayload | null> {
 
 const SLOT = 5 * 60_000;
 const slotBucket = (ms: number) => Math.floor(ms / SLOT) * SLOT;
-const hourBucket = (ms: number) => Math.floor(ms / HOUR) * HOUR;
 
 /** True when this 5-minute slot has no sample yet. */
 function needsSlotSample(now: number) {
@@ -83,12 +81,8 @@ export async function poll(force = false): Promise<CurrentState | null> {
     current = state;
 
     if (needsSlotSample(state.fetchedAt)) {
-      // Country rows only once per hour, to stay inside the free write budget.
-      const withCountries = !hourHasCountries(hourBucket(state.fetchedAt));
-      saveSnapshot(state.fetchedAt, state.total, withCountries ? state.countries : [], false);
-      console.log(
-        `[poll] sample ${state.total} users${withCountries ? ` / ${state.countries.length} countries` : ""}`,
-      );
+      saveSnapshot(state.fetchedAt, state.total, state.countries, false);
+      console.log(`[poll] sample ${state.total} users / ${state.countries.length} countries`);
     }
     return state;
   })();

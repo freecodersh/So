@@ -5,6 +5,7 @@ import { Globe } from "./components/Globe";
 import { Leaderboard } from "./components/Leaderboard";
 import { MixDonut } from "./components/MixDonut";
 import { Starfield } from "./components/Starfield";
+import { useTheme } from "./lib/theme";
 import { countryName, flagEmoji } from "./data/countries";
 import { clock, compact, nf, signed, timeAgo } from "./lib/format";
 
@@ -29,6 +30,7 @@ const Arrow = ({ dir }: { dir: "up" | "down" }) => (
 
 export default function App() {
   const [range, setRange] = useState<Range>(24);
+  const { theme, toggle } = useTheme();
   const [data, setData] = useState<Overview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -97,7 +99,24 @@ export default function App() {
             {data?.stale ? "upstream lag" : "live"}
           </span>
           <div className="topbar-right">
-            <span>sampled hourly · {data ? compact(data.collection.samples) : "—"} points</span>
+            <span className="stamp">every 5 min · {data ? compact(data.collection.samples) : "—"} samples</span>
+          <button
+            className="btn icon-btn"
+            onClick={toggle}
+            aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+            title={theme === "dark" ? "Light mode" : "Dark mode"}
+          >
+            {theme === "dark" ? (
+              <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <circle cx="8" cy="8" r="3.2" stroke="currentColor" strokeWidth="1.4" />
+                <path d="M8 1v1.8M8 13.2V15M1 8h1.8M13.2 8H15M3 3l1.3 1.3M11.7 11.7 13 13M13 3l-1.3 1.3M4.3 11.7 3 13" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+              </svg>
+            ) : (
+              <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M13.2 10.2A5.6 5.6 0 0 1 5.8 2.8 5.6 5.6 0 1 0 13.2 10.2Z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+              </svg>
+            )}
+          </button>
             <button className="btn" onClick={onRefresh} disabled={busy}>
               <svg viewBox="0 0 12 12" fill="none" aria-hidden="true">
                 <path
@@ -180,7 +199,7 @@ export default function App() {
               </span>
             </div>
             <div className="tile">
-              <span className="label">Hourly samples</span>
+              <span className="label">Samples stored</span>
               <span className="tile-value">{data ? compact(data.collection.samples) : "—"}</span>
               <span className="tile-foot">
                 since{" "}
@@ -257,8 +276,8 @@ export default function App() {
 
         <footer className="foot">
           <span>source · freebuff.com/api/live</span>
-          <span>sampled once per hour · SQLite on this workspace</span>
-          <span>upstream is live; estimates are marked</span>
+          <span>5-minute samples · full history kept</span>
+          <span>all points measured</span>
           <a href="https://freebuff.com/live" target="_blank" rel="noreferrer">
             original page ↗
           </a>

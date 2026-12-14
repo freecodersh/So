@@ -38,20 +38,12 @@ export type Snapshot = { id: number; takenAt: number; total: number; seeded: num
 const insertSnapshotStmt = db.prepare(
   "INSERT OR IGNORE INTO snapshots (taken_at, total, seeded) VALUES (?, ?, ?)",
 );
-const hasCountriesInHourStmt = db.query(
-  `SELECT s.id FROM snapshots s JOIN country_counts cc ON cc.snapshot_id = s.id
-   WHERE s.taken_at >= ? AND s.taken_at < ? LIMIT 1`,
-);
 const insertCountryStmt = db.prepare(
   "INSERT OR REPLACE INTO country_counts (snapshot_id, code, count) VALUES (?, ?, ?)",
 );
 const snapshotByIdStmt = db.prepare(
   "SELECT id, taken_at AS takenAt, total, seeded FROM snapshots WHERE id = ?",
 );
-
-export function hourHasCountries(hourStart: number): boolean {
-  return Boolean(hasCountriesInHourStmt.get(hourStart, hourStart + 3_600_000));
-}
 
 export function saveSnapshot(
   at: number,

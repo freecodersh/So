@@ -1,15 +1,18 @@
 # Freebuff Live Observatory
 
-A bright, orbital-themed dashboard of how many builders are live on
-[Freebuff](https://freebuff.com/live) right now — the total is sampled every
-**5 minutes**, the country breakdown **hourly**, and all of it is kept forever.
+A dark, orbital-themed dashboard of how many builders are live on
+[Freebuff](https://freebuff.com/live) right now — sampled every **5 minutes**
+(total + full country breakdown) and kept forever. Light mode is one click away.
+
+Live: <https://so.freecoder-32a.workers.dev>
 
 ## What it does
 
 - Fetches `https://freebuff.com/api/live` (total live users + per-country counts).
-- Stores the **total every 5 minutes** and the **country breakdown once per hour**,
-  permanently — no pruning, no rolling window. (154 country rows × 288 slots/day would
-  exceed the free D1 write quota; this hybrid uses ~8k rows/day of the 100k allowance.)
+- Stores **one row per 5-minute slot** with the full country breakdown, permanently —
+  no pruning, no rolling window. That is ~90k rows/day (288 slots × ~155 countries,
+  plus index writes) against the free D1 allowance of 100k/day: it fits, but with
+  little headroom. Trim `TOP` or drop to 10-minute slots if you need slack.
 - Draws a starfield dashboard: history chart with an **ALL** range, spinning planet,
   sector leaderboard, and orbital distribution donut.
 
@@ -76,11 +79,20 @@ bunx wrangler dev --local --ip 127.0.0.1 --port 8790
 curl "http://127.0.0.1:8790/cdn-cgi/local/scheduled"   # fire the hourly job once
 ```
 
+## Daily archive on GitHub
+
+`.github/workflows/archive.yml` runs once a day (03:17 UTC, or on demand). It calls
+`/api/export`, which streams the complete history as JSON, writes
+`archive/live.jsonl` + `archive/live.jsonl.gz` + `archive/meta.json`, and commits if
+anything changed. No secrets: the export endpoint is public data, so the repo keeps
+an independent copy of every sample even if Cloudflare is ever wiped.
+
 ## Layout
 
 ```
 server/          Bun API + SQLite collector
-worker/          Cloudflare Worker (cron + API + assets), schema.sql
+worker/          Cloudflare Worker (cron + API + export + assets), schema.sql
+.github/         daily archive workflow
 src/             React 19 dashboard (starfield, chart, planet, leaderboard, donut)
 scripts/dev.ts   runs API + Vite together
 scripts/render-check.tsx  component smoke check, no browser
@@ -94,3 +106,5 @@ scripts/render-check.tsx  component smoke check, no browser
   stored point is a real measurement.
 - The Worker runs idempotent DDL once per isolate, so a fresh database works with no
   manual schema step.
+- The UI is dark by default (`data-theme="dark"` on `<html>`), with a persisted
+  light mode toggle in the header.

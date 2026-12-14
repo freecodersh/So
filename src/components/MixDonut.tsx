@@ -1,7 +1,14 @@
 import type { CountrySlice } from "../lib/api";
 import { countryName, flagEmoji } from "../data/countries";
 
-const COLORS = ["#6d5efc", "#06b6d4", "#a78bfa", "#f472b6", "#f59e0b", "#10b981"];
+const COLORS = [
+  "var(--accent)",
+  "var(--accent-2)",
+  "#5b8cff",
+  "var(--accent-3)",
+  "var(--warn)",
+  "var(--good)",
+];
 
 type Props = { countries: CountrySlice[]; countryCount: number };
 
@@ -12,7 +19,7 @@ export function MixDonut({ countries, countryCount }: Props) {
   const slices = [
     ...top.map((c, i) => ({ key: c.code, share: c.share, color: COLORS[i % COLORS.length] })),
   ];
-  if (rest > 0.6) slices.push({ key: "OTHER", share: rest, color: "rgba(24,30,74,0.2)" });
+  if (rest > 0.6) slices.push({ key: "OTHER", share: rest, color: "var(--track)" });
 
   const R = 52;
   const C = 2 * Math.PI * R;
@@ -39,7 +46,7 @@ export function MixDonut({ countries, countryCount }: Props) {
               cy="84"
               r={R}
               fill="none"
-              stroke="rgba(255,255,255,0.05)"
+              stroke="var(--donut-track)"
               strokeWidth="15"
             />
             {slices.map((s) => {
@@ -81,7 +88,7 @@ export function MixDonut({ countries, countryCount }: Props) {
           ))}
           {rest > 0.6 && (
             <div className="mix-item">
-              <span className="sw" style={{ background: "rgba(24,30,74,0.2)" }} />
+              <span className="sw" style={{ background: "var(--track)" }} />
               <span style={{ color: "var(--muted)" }}>
                 {Math.max(0, countryCount - top.length)} others
               </span>
