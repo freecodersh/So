@@ -1,0 +1,17 @@
+# deps & build output
+node_modules
+dist
+dist-ssr
+
+# local database + wrangler state (regenerate with the commands in README)
+data
+.wrangler
+
+# logs & editors
+logs
+*.log
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.local

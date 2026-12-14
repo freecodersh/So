@@ -1,0 +1,269 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { getOverview, refreshNow, type Overview, type Range } from "./lib/api";
+import { HistoryChart } from "./components/HistoryChart";
+import { Globe } from "./components/Globe";
+import { Leaderboard } from "./components/Leaderboard";
+import { MixDonut } from "./components/MixDonut";
+import { Starfield } from "./components/Starfield";
+import { countryName, flagEmoji } from "./data/countries";
+import { clock, compact, nf, signed, timeAgo } from "./lib/format";
+
+const RANGES: { label: string; range: Range }[] = [
+  { label: "24H", range: 24 },
+  { label: "3D", range: 72 },
+  { label: "7D", range: 168 },
+  { label: "ALL", range: "all" },
+];
+
+const Arrow = ({ dir }: { dir: "up" | "down" }) => (
+  <svg viewBox="0 0 12 12" fill="none" aria-hidden="true">
+    <path
+      d={dir === "up" ? "M6 10V2M6 2 2.5 5.5M6 2l3.5 3.5" : "M6 2v8M6 10 2.5 6.5M6 10l3.5-3.5"}
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
+export default function App() {
+  const [range, setRange] = useState<Range>(24);
+  const [data, setData] = useState<Overview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(
+    async (signal?: AbortSignal) => {
+      try {
+        const next = await getOverview(range, signal);
+        setData(next);
+        setError(null);
+      } catch (err) {
+        if ((err as Error).name !== "AbortError") setError((err as Error).message);
+      }
+    },
+    [range],
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void load(controller.signal);
+    const timer = setInterval(() => void load(), 60_000);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+    };
+  }, [load]);
+
+  const onRefresh = async () => {
+    setBusy(true);
+    try {
+      await refreshNow();
+      await load();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const topShare = useMemo(() => {
+    if (!data) return 0;
+    const top = [...data.countries].sort((a, b) => b.count - a.count).slice(0, 3);
+    return top.reduce((acc, c) => acc + c.share, 0);
+  }, [data]);
+
+  const dir =
+    data?.delta === null || data?.delta === undefined
+      ? null
+      : data.delta > 0
+        ? "up"
+        : data.delta < 0
+          ? "down"
+          : null;
+  const peak = data?.stats.high ?? null;
+  const avg = data?.stats.avg ?? null;
+
+  return (
+    <>
+      <Starfield />
+      <div className="shell">
+        <header className="topbar">
+          <div className="brand">
+            <span className="brand-mark">◍</span>
+            Freebuff <span className="brand-sub">/ orbital observatory</span>
+          </div>
+          <span className="live-pill">
+            <span className={`dot ${data?.stale ? "stale" : ""}`} />
+            {data?.stale ? "upstream lag" : "live"}
+          </span>
+          <div className="topbar-right">
+            <span>sampled hourly · {data ? compact(data.collection.samples) : "—"} points</span>
+            <button className="btn" onClick={onRefresh} disabled={busy}>
+              <svg viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                <path
+                  d="M10 6a4 4 0 1 1-1.2-2.8M10 1.6V4.4H7.2"
+                  stroke="currentColor"
+                  strokeWidth="1.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+              {busy ? "syncing" : "refresh"}
+            </button>
+          </div>
+        </header>
+
+        {error && (
+          <div className="err">
+            Could not reach the collector — {error}. Serving the last saved state.
+          </div>
+        )}
+
+        <section className="hero">
+          <div className="card hero-main fade">
+            <p className="kicker">
+              In orbit right now: <em>{data ? nf.format(data.total) : "—"}</em> builders typing at
+              the same time, across <em>{data?.mix.countries ?? "—"}</em> countries.
+            </p>
+            <div>
+              <div className="label" style={{ marginBottom: 14 }}>
+                Live builders · all countries
+              </div>
+              <div className="bignum">
+                {data ? (
+                  nf.format(data.total)
+                ) : (
+                  <span
+                    className="skel"
+                    style={{ display: "inline-block", width: "5.2ch", height: "0.8em" }}
+                  />
+                )}
+                <span className={`delta ${dir ?? ""}`}>
+                  {dir && <Arrow dir={dir} />}
+                  {data?.delta !== null && data?.delta !== undefined
+                    ? `${signed(data.delta)} last hr`
+                    : "awaiting next sample"}
+                </span>
+              </div>
+            </div>
+            <div className="hero-foot">
+              <span>
+                Fetched <b>{data ? clock(data.fetchedAt) : "—"}</b>
+              </span>
+              <span>
+                Hourly sample <b>{data ? timeAgo(data.latestSampleAt) : "—"}</b>
+              </span>
+              <span>
+                Peak window <b>{peak !== null ? nf.format(peak) : "—"}</b>
+              </span>
+            </div>
+          </div>
+
+          <div className="tiles fade" style={{ animationDelay: "60ms" }}>
+            <div className="tile">
+              <span className="label">Top 3 share</span>
+              <span className="tile-value">{topShare.toFixed(1)}%</span>
+              <span className="tile-foot">of everyone online</span>
+            </div>
+            <div className="tile">
+              <span className="label">Window average</span>
+              <span className="tile-value">{avg !== null ? nf.format(avg) : "—"}</span>
+              <span className="tile-foot">
+                <span>{range === "all" ? "all time" : `last ${range}h`}</span>
+              </span>
+            </div>
+            <div className="tile">
+              <span className="label">Countries</span>
+              <span className="tile-value">{data?.mix.countries ?? "—"}</span>
+              <span className="tile-foot">
+                long tail <span>{data ? `${(100 - topShare).toFixed(1)}%` : "—"}</span>
+              </span>
+            </div>
+            <div className="tile">
+              <span className="label">Hourly samples</span>
+              <span className="tile-value">{data ? compact(data.collection.samples) : "—"}</span>
+              <span className="tile-foot">
+                since{" "}
+                <span>
+                  {data?.collection.firstAt
+                    ? new Date(data.collection.firstAt).toLocaleDateString("en-GB", {
+                        day: "2-digit",
+                        month: "short",
+                      })
+                    : "—"}
+                </span>
+              </span>
+            </div>
+          </div>
+        </section>
+
+        <div className="grid-main">
+          <section className="card fade" style={{ animationDelay: "80ms" }}>
+            <div className="card-head">
+              <span className="label">Signal over time</span>
+              <div className="legend">
+                <span>
+                  <i /> measured
+                </span>
+                <span>
+                  <i className="dash" /> estimate
+                </span>
+              </div>
+              <div className="range-tabs" style={{ marginLeft: 8 }}>
+                {RANGES.map((r) => (
+                  <button
+                    key={String(r.range)}
+                    aria-pressed={range === r.range}
+                    onClick={() => setRange(r.range)}
+                  >
+                    {r.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <HistoryChart history={data?.history ?? []} range={range} />
+          </section>
+
+          <section className="card globe-card fade" style={{ animationDelay: "100ms" }}>
+            <div className="card-head">
+              <span className="label">Live planet</span>
+              <span className="card-note">drag to orbit</span>
+            </div>
+            <div className="globe-stage">
+              <Globe countries={data?.countries ?? []} />
+              <div className="globe-caption">
+                <span>● node size = live builders</span>
+              </div>
+            </div>
+            <div className="globe-list">
+              {(data?.countries ?? []).slice(0, 4).map((c) => (
+                <div className="globe-row" key={c.code}>
+                  <span className="flag" aria-hidden="true">
+                    {flagEmoji(c.code)}
+                  </span>
+                  <span className="nm">{countryName(c.code)}</span>
+                  <span className="ct">{nf.format(c.count)}</span>
+                  <span className="pc">{c.share.toFixed(1)}%</span>
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
+
+        <div className="grid-lower">
+          <Leaderboard countries={data?.countries ?? []} countryCount={data?.mix.countries ?? 0} />
+          <MixDonut countries={data?.countries ?? []} countryCount={data?.mix.countries ?? 0} />
+        </div>
+
+        <footer className="foot">
+          <span>source · freebuff.com/api/live</span>
+          <span>sampled once per hour · SQLite on this workspace</span>
+          <span>upstream is live; estimates are marked</span>
+          <a href="https://freebuff.com/live" target="_blank" rel="noreferrer">
+            original page ↗
+          </a>
+        </footer>
+      </div>
+    </>
+  );
+}

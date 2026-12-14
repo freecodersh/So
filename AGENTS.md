@@ -1,0 +1,31 @@
+# Freebuff Live Observatory
+
+Hourly samples of `https://freebuff.com/api/live`, stored in SQLite, drawn as a
+dashboard (history chart, spinning globe, country leaderboard, mix donut).
+
+## Layout
+
+- `server/index.ts` — Bun HTTP server: `/api/overview?hours=N`, `/api/refresh`, `/api/health`, plus `dist/` static serving in production.
+- `server/poll.ts` — upstream fetch, hourly snapshot logic, scheduler (1 min tick, one stored sample per clock hour).
+- `server/db.ts` — SQLite (`data/live.db`, WAL). Tables: `snapshots`, `country_counts`.
+- `scripts/dev.ts` — starts API on `API_PORT` (8787) and Vite on `PORT` (3000); Vite proxies `/api`.
+- `scripts/render-check.tsx` — `react-dom/server` smoke check of the real components, no browser needed.
+- `src/` — React 19 dashboard. `src/data/countries.ts` holds ISO2 → name/lat/lon.
+
+## Decisions worth remembering
+
+- **Upstream payload is the only real source.** `/api/live` returns `totalLiveUsers`,
+  `countries[{countryCode,count}]`, `generatedAt`. Cache is 60s, so polling once a
+  minute for the headline is fine; only one row per clock hour is stored.
+- **First run seeds 72h of _estimated_ backfill** (`snapshots.seeded = 1`, deterministic
+  PRNG) so the chart has a shape on day one. The UI draws estimates as a dashed cyan
+  line and the tooltip says "estimated". Real samples append over them. Seeding is
+  guarded by `seededCount()`, so it never re-runs.
+- **Gaps are honest.** When the workspace sleeps, no samples exist for those hours; the
+  chart interpolates between real points rather than inventing rows.
+- Sampling only happens while the workspace is awake — this is not an always-on cron.
+
+## Scripts
+
+`bun run dev` (API + Vite), `bun run build`, `bun run typecheck` (tsc -b),
+`bun run check` (typecheck + render smoke), `bun run api` (API alone).
