@@ -38,12 +38,20 @@ export type Snapshot = { id: number; takenAt: number; total: number; seeded: num
 const insertSnapshotStmt = db.prepare(
   "INSERT OR IGNORE INTO snapshots (taken_at, total, seeded) VALUES (?, ?, ?)",
 );
+const hasCountriesInHourStmt = db.query(
+  `SELECT s.id FROM snapshots s JOIN country_counts cc ON cc.snapshot_id = s.id
+   WHERE s.taken_at >= ? AND s.taken_at < ? LIMIT 1`,
+);
 const insertCountryStmt = db.prepare(
   "INSERT OR REPLACE INTO country_counts (snapshot_id, code, count) VALUES (?, ?, ?)",
 );
 const snapshotByIdStmt = db.prepare(
   "SELECT id, taken_at AS takenAt, total, seeded FROM snapshots WHERE id = ?",
 );
+
+export function hourHasCountries(hourStart: number): boolean {
+  return Boolean(hasCountriesInHourStmt.get(hourStart, hourStart + 3_600_000));
+}
 
 export function saveSnapshot(
   at: number,
@@ -93,18 +101,25 @@ export function previousTotal(before: number): number | null {
 
 export type HistoryPoint = { t: number; total: number; seeded: boolean };
 
-/** Hourly buckets across a window; `null` means everything ever stored. */
+/**
+ * Buckets across a window; `null` means everything ever stored. Resolution follows
+ * the span (5 min / 1 h / 6 h) so the line never gets unwieldy.
+ */
 export function history(hours: number | null): HistoryPoint[] {
-  const since = hours === null ? 0 : Date.now() - hours * 3_600_000;
+  const now = Date.now();
+  const since = hours === null ? 0 : now - hours * 3_600_000;
+  const span = hours === null ? now - (firstSampleAt() ?? now) : hours * 3_600_000;
+  const bucket =
+    span <= 2 * 24 * 3_600_000 ? 5 * 60_000 : span <= 14 * 24 * 3_600_000 ? 3_600_000 : 21_600_000;
   const rows = db
     .query(
-      `SELECT CAST(taken_at / 3600000 AS INTEGER) * 3600000 AS t,
+      `SELECT CAST(taken_at / ? AS INTEGER) * ? AS t,
               ROUND(AVG(total)) AS total,
               MAX(seeded) AS seeded
        FROM snapshots WHERE taken_at >= ?
        GROUP BY t ORDER BY t ASC`,
     )
-    .all(since) as { t: number; total: number; seeded: number }[];
+    .all(bucket, bucket, since) as { t: number; total: number; seeded: number }[];
   return rows.map((r) => ({ t: r.t, total: r.total, seeded: r.seeded === 1 }));
 }
 

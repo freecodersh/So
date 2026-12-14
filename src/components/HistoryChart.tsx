@@ -82,14 +82,14 @@ export function HistoryChart({ history, range }: Props) {
       >
         <defs>
           <linearGradient id="areaFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#7ff0ff" stopOpacity="0.26" />
-            <stop offset="70%" stopColor="#7ff0ff" stopOpacity="0.04" />
-            <stop offset="100%" stopColor="#7ff0ff" stopOpacity="0" />
+            <stop offset="0%" stopColor="#8b7aff" stopOpacity="0.3" />
+            <stop offset="70%" stopColor="#8b7aff" stopOpacity="0.05" />
+            <stop offset="100%" stopColor="#8b7aff" stopOpacity="0" />
           </linearGradient>
           <linearGradient id="lineGrad" x1="0" y1="0" x2="1" y2="0">
-            <stop offset="0%" stopColor="#9beeff" />
-            <stop offset="60%" stopColor="#7ff0ff" />
-            <stop offset="100%" stopColor="#d9ccff" />
+            <stop offset="0%" stopColor="#a78bfa" />
+            <stop offset="60%" stopColor="#6d5efc" />
+            <stop offset="100%" stopColor="#06b6d4" />
           </linearGradient>
         </defs>
 
@@ -102,14 +102,14 @@ export function HistoryChart({ history, range }: Props) {
                 x2={W - PAD.right}
                 y1={yy}
                 y2={yy}
-                stroke="rgba(255,255,255,0.06)"
+                stroke="rgba(24,30,74,0.09)"
                 strokeDasharray={i === 0 ? "0" : "3 5"}
               />
               <text
                 x={PAD.left - 10}
                 y={yy + 3.5}
                 textAnchor="end"
-                fill="#5f6b7d"
+                fill="#8a93b0"
                 fontSize="10"
                 fontFamily="var(--mono)"
                 letterSpacing="0.04em"
@@ -126,7 +126,7 @@ export function HistoryChart({ history, range }: Props) {
             x={PAD.left + ((t - model.t0) / (model.t1 - model.t0)) * (W - PAD.left - PAD.right)}
             y={H - 7}
             textAnchor={i === 0 ? "start" : i === model.xTicks.length - 1 ? "end" : "middle"}
-            fill="#5f6b7d"
+            fill="#8a93b0"
             fontSize="10"
             fontFamily="var(--mono)"
             letterSpacing="0.04em"
@@ -142,7 +142,7 @@ export function HistoryChart({ history, range }: Props) {
           <path
             d={smoothPath(model.seededPoints)}
             fill="none"
-            stroke="#6fe3ff"
+            stroke="#06b6d4"
             strokeOpacity="0.55"
             strokeWidth="1.6"
             strokeDasharray="4 5"
@@ -165,7 +165,7 @@ export function HistoryChart({ history, range }: Props) {
               cx={p.px}
               cy={p.py}
               r="2.4"
-              fill="#7ff0ff"
+              fill="#6d5efc"
               opacity={hover === null || hover === i ? 1 : 0.55}
             />
           ),
@@ -178,15 +178,15 @@ export function HistoryChart({ history, range }: Props) {
               x2={active.px}
               y1={PAD.top}
               y2={H - PAD.bottom}
-              stroke="rgba(127,240,255,0.4)"
+              stroke="rgba(109,94,252,0.45)"
               strokeDasharray="3 3"
             />
             <circle
               cx={active.px}
               cy={active.py}
               r="5.5"
-              fill="#0a0c12"
-              stroke="#7ff0ff"
+              fill="#ffffff"
+              stroke="#6d5efc"
               strokeWidth="2"
             />
           </g>

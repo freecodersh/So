@@ -1,12 +1,15 @@
 # Freebuff Live Observatory
 
-An orbital-themed dashboard of how many builders are live on
-[Freebuff](https://freebuff.com/live) right now, sampled hourly and kept forever.
+A bright, orbital-themed dashboard of how many builders are live on
+[Freebuff](https://freebuff.com/live) right now — the total is sampled every
+**5 minutes**, the country breakdown **hourly**, and all of it is kept forever.
 
 ## What it does
 
 - Fetches `https://freebuff.com/api/live` (total live users + per-country counts).
-- Stores **one sample per clock hour**, permanently — no pruning, no rolling window.
+- Stores the **total every 5 minutes** and the **country breakdown once per hour**,
+  permanently — no pruning, no rolling window. (154 country rows × 288 slots/day would
+  exceed the free D1 write quota; this hybrid uses ~8k rows/day of the 100k allowance.)
 - Draws a starfield dashboard: history chart with an **ALL** range, spinning planet,
   sector leaderboard, and orbital distribution donut.
 
@@ -62,8 +65,7 @@ bunx wrangler d1 execute freebuff-live --remote --file=worker/schema.sql
 bun run deploy
 ```
 
-`database_id: "local-dev-db"` is the local-development placeholder; it must be
-replaced with a real id before a remote deploy.
+`wrangler.jsonc` ships with the real database id, so nothing else is needed.
 
 The cron trigger `0 * * * *` is declared in `wrangler.jsonc`, so no always-on server
 is needed. Local testing without an account:

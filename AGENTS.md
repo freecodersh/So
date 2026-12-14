@@ -14,13 +14,19 @@ dashboard (history chart, spinning globe, country leaderboard, mix donut).
 - `worker/schema.sql` — D1 schema (one row per clock hour; `bucket` is UNIQUE).
 - `wrangler.jsonc` — D1 binding `DB`, assets binding `ASSETS`, cron `0 * * * *`.
 - `src/` — React 19 dashboard. `src/data/countries.ts` holds ISO2 → name/lat/lon.
-- `src/components/Starfield.tsx` — fixed canvas: parallax stars, twinkle, shooting stars.
+- `src/components/Starfield.tsx` — fixed canvas: parallax sparkles, twinkle, shooting stars.
+- Visual direction is **light mode space**: pale nebula wash, frosted white cards, indigo
+  (`#6d5efc`) → cyan (`#06b6d4`) gradients. Accent vars live at the top of `src/index.css`.
 
 ## Decisions worth remembering
 
 - **Upstream payload is the only real source.** `/api/live` returns `totalLiveUsers`,
   `countries[{countryCode,count}]`, `generatedAt`. Cache is 60s, so polling once a
-  minute for the headline is fine; only one row per clock hour is stored.
+  minute for the headline is fine.
+- **Sampling is 5-minute totals, hourly countries.** One `snapshots` row per 5-minute
+  slot (`slotBucket`); `country_counts` rows only when the hour has none
+  (`hourHasCountries`). Storing 155 country rows every 5 min would be ~89k writes/day
+  against a 100k free D1 limit, so the hybrid keeps it near 8k.
 - **First run seeds 72h of _estimated_ backfill** (`snapshots.seeded = 1`, deterministic
   PRNG) so the chart has a shape on day one. The UI draws estimates as a dashed cyan
   line and the tooltip says "estimated". Real samples append over them. Seeding is

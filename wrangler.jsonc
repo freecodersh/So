@@ -21,8 +21,8 @@
     },
   ],
 
-  // One sample per clock hour, so the archive stays complete while nobody is online.
+  // Total every 5 minutes; country breakdown once per hour (free D1 write budget).
   "triggers": {
-    "crons": ["0 * * * *"],
+    "crons": ["*/5 * * * *"],
   },
 }

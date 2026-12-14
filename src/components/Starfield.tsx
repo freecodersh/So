@@ -54,7 +54,7 @@ export function Starfield() {
           depth,
           phase: Math.random() * Math.PI * 2,
           speed: 0.0002 + Math.random() * 0.0012,
-          hue: tint > 0.86 ? "179,156,255" : tint > 0.68 ? "127,240,255" : "235,242,255",
+          hue: tint > 0.82 ? "244,114,182" : tint > 0.56 ? "6,182,212" : "109,94,252",
         };
       });
     };
@@ -77,12 +77,12 @@ export function Starfield() {
         const py = star.y + pointer.y * (6 + star.depth * 18);
         ctx.beginPath();
         ctx.arc(px, py, star.r, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(${star.hue},${(0.25 + star.depth * 0.6) * twinkle})`;
+        ctx.fillStyle = `rgba(${star.hue},${(0.3 + star.depth * 0.55) * twinkle})`;
         ctx.fill();
         if (star.r > 1.15) {
           ctx.beginPath();
           ctx.arc(px, py, star.r * 3.4, 0, Math.PI * 2);
-          ctx.fillStyle = `rgba(${star.hue},${0.045 * twinkle})`;
+          ctx.fillStyle = `rgba(${star.hue},${0.07 * twinkle})`;
           ctx.fill();
         }
       }
@@ -112,8 +112,8 @@ export function Starfield() {
               shooting.x - tail,
               shooting.y - tail * (shooting.vy / shooting.vx),
             );
-            grad.addColorStop(0, `rgba(220,245,255,${0.65 * shooting.life})`);
-            grad.addColorStop(1, "rgba(127,240,255,0)");
+            grad.addColorStop(0, `rgba(76,63,208,${0.55 * shooting.life})`);
+            grad.addColorStop(1, "rgba(6,182,212,0)");
             ctx.strokeStyle = grad;
             ctx.lineWidth = 1.4;
             ctx.beginPath();

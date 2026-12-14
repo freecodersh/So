@@ -65,8 +65,8 @@ export function Globe({ countries }: Props) {
 
       // atmosphere
       const atmo = ctx.createRadialGradient(cx, cy, R * 0.82, cx, cy, R * 1.16);
-      atmo.addColorStop(0, "rgba(111,227,255,0.16)");
-      atmo.addColorStop(1, "rgba(111,227,255,0)");
+      atmo.addColorStop(0, "rgba(6,182,212,0.28)");
+      atmo.addColorStop(1, "rgba(6,182,212,0)");
       ctx.fillStyle = atmo;
       ctx.beginPath();
       ctx.arc(cx, cy, R * 1.16, 0, Math.PI * 2);
@@ -81,14 +81,14 @@ export function Globe({ countries }: Props) {
         cy,
         R * 1.05,
       );
-      body.addColorStop(0, "#182635");
-      body.addColorStop(0.55, "#0b1219");
-      body.addColorStop(1, "#05070a");
+      body.addColorStop(0, "#ffffff");
+      body.addColorStop(0.55, "#e6ebff");
+      body.addColorStop(1, "#c9d4ff");
       ctx.fillStyle = body;
       ctx.beginPath();
       ctx.arc(cx, cy, R, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = "rgba(127,240,255,0.22)";
+      ctx.strokeStyle = "rgba(76,63,208,0.28)";
       ctx.lineWidth = 1;
       ctx.stroke();
 
@@ -96,7 +96,7 @@ export function Globe({ countries }: Props) {
 
       // graticule
       ctx.lineWidth = 0.7;
-      ctx.strokeStyle = "rgba(150,190,220,0.13)";
+      ctx.strokeStyle = "rgba(76,63,208,0.16)";
       for (let lat = -60; lat <= 60; lat += 30) {
         ctx.beginPath();
         let pen = false;
@@ -152,7 +152,7 @@ export function Globe({ countries }: Props) {
         const phase = (((time * 0.00013 + i * 0.23) % 1) + 1) % 1;
         ctx.beginPath();
         ctx.arc(s.x, s.y, 3 + phase * (10 + Math.sqrt(row.count / max) * 9), 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(127,240,255,${(1 - phase) * 0.35 * p.z})`;
+        ctx.strokeStyle = `rgba(6,182,212,${(1 - phase) * 0.5 * p.z})`;
         ctx.lineWidth = 1;
         ctx.stroke();
       }
@@ -164,12 +164,12 @@ export function Globe({ countries }: Props) {
         const alpha = 0.3 + p.z * 0.65;
         ctx.beginPath();
         ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(127,240,255,${alpha})`;
+        ctx.fillStyle = `rgba(109,94,252,${alpha})`;
         ctx.fill();
         if (r > 4) {
           ctx.beginPath();
           ctx.arc(s.x, s.y, r + 2.2, 0, Math.PI * 2);
-          ctx.strokeStyle = `rgba(127,240,255,${alpha * 0.35})`;
+          ctx.strokeStyle = `rgba(109,94,252,${alpha * 0.4})`;
           ctx.lineWidth = 1;
           ctx.stroke();
         }
@@ -187,13 +187,13 @@ export function Globe({ countries }: Props) {
         const x = s.x + 9;
         const y = s.y - 8;
         if (x + ctx.measureText(label).width > size - 4) continue;
-        ctx.strokeStyle = "rgba(127,240,255,0.4)";
+        ctx.strokeStyle = "rgba(76,63,208,0.45)";
         ctx.lineWidth = 0.8;
         ctx.beginPath();
         ctx.moveTo(s.x + 4, s.y - 4);
         ctx.lineTo(x - 2, y + 2);
         ctx.stroke();
-        ctx.fillStyle = "rgba(238,246,232,0.82)";
+        ctx.fillStyle = "rgba(26,32,70,0.9)";
         ctx.fillText(label, x, y);
         labelled++;
       }

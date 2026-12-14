@@ -1,4 +1,4 @@
-import { latestSnapshot, saveSnapshot } from "./db";
+import { hourHasCountries, latestSnapshot, saveSnapshot } from "./db";
 
 export const UPSTREAM = "https://freebuff.com/api/live";
 const HOUR = 3_600_000;
@@ -39,14 +39,14 @@ async function fetchUpstream(): Promise<LivePayload | null> {
   }
 }
 
-function hourBucket(ms: number) {
-  return Math.floor(ms / HOUR) * HOUR;
-}
+const SLOT = 5 * 60_000;
+const slotBucket = (ms: number) => Math.floor(ms / SLOT) * SLOT;
+const hourBucket = (ms: number) => Math.floor(ms / HOUR) * HOUR;
 
-/** True when this hour has no real (non-seeded) sample yet. */
-function needsHourlySample(now: number) {
+/** True when this 5-minute slot has no sample yet. */
+function needsSlotSample(now: number) {
   const latest = latestSnapshot(false);
-  return !latest || hourBucket(latest.takenAt) < hourBucket(now);
+  return !latest || slotBucket(latest.takenAt) < slotBucket(now);
 }
 
 export async function poll(force = false): Promise<CurrentState | null> {
@@ -82,10 +82,12 @@ export async function poll(force = false): Promise<CurrentState | null> {
     };
     current = state;
 
-    if (needsHourlySample(state.fetchedAt)) {
-      saveSnapshot(state.fetchedAt, state.total, state.countries, false);
+    if (needsSlotSample(state.fetchedAt)) {
+      // Country rows only once per hour, to stay inside the free write budget.
+      const withCountries = !hourHasCountries(hourBucket(state.fetchedAt));
+      saveSnapshot(state.fetchedAt, state.total, withCountries ? state.countries : [], false);
       console.log(
-        `[poll] hourly snapshot ${state.total} users / ${state.countries.length} countries`,
+        `[poll] sample ${state.total} users${withCountries ? ` / ${state.countries.length} countries` : ""}`,
       );
     }
     return state;
@@ -100,11 +102,11 @@ export async function poll(force = false): Promise<CurrentState | null> {
 
 /** Backfill the missing middle when the workspace was asleep: one sample now, no fake hours. */
 export function ensureFresh() {
-  if (needsHourlySample(Date.now())) void poll(true);
+  if (needsSlotSample(Date.now())) void poll(true);
 }
 
 export function startScheduler() {
-  // A tick every minute keeps the headline value warm and drops one snapshot per hour.
+  // A tick every minute keeps the headline warm and captures each 5-minute slot.
   const tick = () => {
     void poll();
   };

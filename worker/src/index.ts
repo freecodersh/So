@@ -1,7 +1,9 @@
 /**
  * Freebuff Live Observatory — Cloudflare Worker.
  *
- * - cron trigger: fetches freebuff.com/api/live hourly, stores one row per hour in D1
+ * - cron trigger: fetches freebuff.com/api/live every 5 minutes. The total is stored
+ *   every 5 minutes; the country breakdown is stored once per hour (writing 154
+ *   country rows 288x/day would exhaust the free D1 write quota).
  * - fetch: serves the built dashboard from ./dist + a small read API
  *
  * The upstream endpoint sends no CORS headers, so the browser can never call it
@@ -24,7 +26,13 @@ export type LivePayload = {
   generatedAt?: string;
 };
 
-const hourBucket = (ms: number) => Math.floor(ms / HOUR) * HOUR;
+const SLOT = 5 * 60_000;
+const slotBucket = (ms: number) => Math.floor(ms / SLOT) * SLOT;
+const hourStart = (ms: number) => Math.floor(ms / HOUR) * HOUR;
+
+/** Chart resolution follows the span so "all" stays a few hundred points. */
+const bucketFor = (spanMs: number) =>
+  spanMs <= 2 * 24 * HOUR ? SLOT : spanMs <= 14 * 24 * HOUR ? HOUR : 6 * HOUR;
 
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS snapshots (
@@ -77,23 +85,20 @@ async function fetchUpstream(url: string): Promise<LivePayload | null> {
   }
 }
 
-/** Stores a sample unless this clock hour already has one. Returns the saved total. */
+/**
+ * Stores one row per 5-minute slot. Country rows are only written when the current
+ * hour has none yet, which keeps daily writes around 8k on the free plan.
+ */
 export async function sample(env: Env, payload: LivePayload, now = Date.now()) {
   await ensureSchema(env);
-  const bucket = hourBucket(now);
+  const bucket = slotBucket(now);
   const existing = await env.DB.prepare("SELECT id FROM snapshots WHERE bucket = ?")
     .bind(bucket)
     .first<{ id: number }>();
   if (existing) return null;
 
-  const countries = payload.countries
-    .filter((c) => c && typeof c.countryCode === "string" && Number.isFinite(c.count))
-    .map((c) => ({ code: c.countryCode.toUpperCase(), count: Math.round(c.count) }));
-
   const total = Math.round(payload.totalLiveUsers);
-  const inserted = await env.DB.prepare(
-    "INSERT OR IGNORE INTO snapshots (bucket, taken_at, total, seeded) VALUES (?, ?, ?, 0)",
-  )
+  await env.DB.prepare("INSERT OR IGNORE INTO snapshots (bucket, taken_at, total, seeded) VALUES (?, ?, ?, 0)")
     .bind(bucket, now, total)
     .run();
 
@@ -102,18 +107,35 @@ export async function sample(env: Env, payload: LivePayload, now = Date.now()) {
     .first<{ id: number }>();
   if (!id) return null;
 
+  const hour = hourStart(now);
+  const hourHasCountries = await env.DB.prepare(
+    `SELECT s.id FROM snapshots s JOIN country_counts cc ON cc.snapshot_id = s.id
+     WHERE s.taken_at >= ? AND s.taken_at < ? LIMIT 1`,
+  )
+    .bind(hour, hour + HOUR)
+    .first<{ id: number }>();
+
+  if (hourHasCountries) {
+    console.log(`[poll] saved total ${total} (slot ${bucket}); country breakdown already stored this hour`);
+    return total;
+  }
+
+  const countries = payload.countries
+    .filter((c) => c && typeof c.countryCode === "string" && Number.isFinite(c.count))
+    .map((c) => ({ code: c.countryCode.toUpperCase(), count: Math.round(c.count) }));
+
   const statements = countries.map((c) =>
-    env.DB.prepare(
-      "INSERT OR REPLACE INTO country_counts (snapshot_id, code, count) VALUES (?, ?, ?)",
-    ).bind(id.id, c.code, c.count),
+    env.DB.prepare("INSERT OR REPLACE INTO country_counts (snapshot_id, code, count) VALUES (?, ?, ?)").bind(
+      id.id,
+      c.code,
+      c.count,
+    ),
   );
   for (let i = 0; i < statements.length; i += 40) {
     await env.DB.batch(statements.slice(i, i + 40));
   }
 
-  console.log(
-    `[poll] saved ${total} live / ${countries.length} countries (bucket ${bucket}, write ${inserted.success})`,
-  );
+  console.log(`[poll] saved total ${total} + ${countries.length} countries (slot ${bucket})`);
   return total;
 }
 
@@ -122,6 +144,11 @@ async function overview(env: Env, range: string | null) {
   const wantsAll = range === "all";
   const hours = wantsAll ? null : Math.max(3, Number(range) || 24);
 
+  const firstRow = await env.DB.prepare("SELECT taken_at AS t FROM snapshots ORDER BY bucket ASC LIMIT 1").first<{
+    t: number;
+  }>();
+  const spanMs = hours === null ? Math.max(Date.now() - (firstRow?.t ?? Date.now()), 6 * HOUR) : hours * HOUR;
+  const bucketMs = bucketFor(spanMs);
   const since = hours === null ? 0 : Date.now() - hours * HOUR;
 
   const latest = await env.DB.prepare(
@@ -134,18 +161,18 @@ async function overview(env: Env, range: string | null) {
       total: number;
     }>(),
     env.DB.prepare(
-      `SELECT CAST(taken_at / 3600000 AS INTEGER) * 3600000 AS t, ROUND(AVG(total)) AS total
+      `SELECT CAST(taken_at / ? AS INTEGER) * ? AS t, ROUND(AVG(total)) AS total
        FROM snapshots WHERE taken_at >= ? GROUP BY t ORDER BY t ASC`,
     )
-      .bind(since)
+      .bind(bucketMs, bucketMs, since)
       .all<{ t: number; total: number }>(),
-    latest
-      ? env.DB.prepare(
-          "SELECT code, count FROM country_counts WHERE snapshot_id = ? ORDER BY count DESC LIMIT ?",
-        )
-          .bind(latest.id, TOP + 2)
-          .all<{ code: string; count: number }>()
-      : Promise.resolve({ results: [] as { code: string; count: number }[] }),
+    env.DB.prepare(
+      `SELECT code, count FROM country_counts
+       WHERE snapshot_id = (SELECT MAX(snapshot_id) FROM country_counts)
+       ORDER BY count DESC LIMIT ?`,
+    )
+      .bind(TOP + 2)
+      .all<{ code: string; count: number }>(),
     env.DB.prepare(
       "SELECT COUNT(*) AS samples, MIN(total) AS low, MAX(total) AS high, ROUND(AVG(total)) AS avg, MIN(taken_at) AS firstAt FROM snapshots WHERE taken_at >= ?",
     )
@@ -164,6 +191,7 @@ async function overview(env: Env, range: string | null) {
   ]);
 
   const countries = countryRows.results ?? [];
+  const sparkBucket = hours === null ? 6 * HOUR : HOUR;
   const sum = countries.reduce((acc, c) => acc + c.count, 0) || 1;
   const total = latest?.total ?? 0;
 
@@ -171,11 +199,13 @@ async function overview(env: Env, range: string | null) {
   const sparks = await Promise.all(
     top.map(async (c) => {
       const rows = await env.DB.prepare(
-        `SELECT CAST(s.taken_at / 3600000 AS INTEGER) * 3600000 AS t, ROUND(AVG(cc.count)) AS c
+        `SELECT CAST(s.taken_at / ? AS INTEGER) * ? AS t, ROUND(AVG(cc.count)) AS c
          FROM country_counts cc JOIN snapshots s ON s.id = cc.snapshot_id
          WHERE s.taken_at >= ? AND cc.code = ? GROUP BY t ORDER BY t ASC LIMIT 48`,
       )
         .bind(
+          sparkBucket,
+          sparkBucket,
           hours === null ? Date.now() - 48 * HOUR : Math.max(since, Date.now() - 48 * HOUR),
           c.code,
         )
