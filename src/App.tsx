@@ -45,8 +45,8 @@ export default function App() {
   const { theme, toggle } = useTheme();
   const { prefs, update } = usePrefs();
   const [data, setData] = useState<Overview | null>(null);
-  // The country stack is the default read of the chart; the toggle hides it.
-  const [overlayOn, setOverlayOn] = useState(true);
+  // The chart opens on the plain total line; countries are opt-in.
+  const [overlayOn, setOverlayOn] = useState(false);
   const [stack, setStack] = useState<StackSeries | null>(null);
   const [focus, setFocus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);

@@ -46,7 +46,8 @@ dashboard (history chart, spinning globe, country leaderboard, mix donut).
   top 10 countries plus `other`, on the SAME bucket grid as `/api/overview` history.
   `other` is `total - sum(top)` so the stack closes exactly onto the total line. Long
   ranges merge base buckets to stay under 220 columns (~1 kB payload).
-- Country stacking is ON by default (`overlayOn` starts true). Each band is an area;
+- Country stacking is OFF by default (`overlayOn` starts false): the chart opens on the
+  plain total line, and countries is opt-in via the card button. Each band is an area;
   the total line sits on top. Axis is zero-based while stacked, autoscaled when off.
   Band geometry is straight-edged on purpose — smoothing stacked areas lets one band
   slip under the next.
