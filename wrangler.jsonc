@@ -9,7 +9,7 @@
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
-    "not_found_handling": "single-page-application"
+    "not_found_handling": "single-page-application",
   },
 
   // Full history lives here. Free plan is plenty: ~4k rows written/day.
@@ -17,12 +17,12 @@
     {
       "binding": "DB",
       "database_name": "freebuff-live",
-      "database_id": "local-dev-db"
-    }
+      "database_id": "local-dev-db",
+    },
   ],
 
   // One sample per clock hour, so the archive stays complete while nobody is online.
   "triggers": {
-    "crons": ["0 * * * *"]
-  }
+    "crons": ["0 * * * *"],
+  },
 }

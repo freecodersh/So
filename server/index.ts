@@ -139,7 +139,8 @@ async function serveStatic(pathname: string) {
 const boot = async () => {
   await poll(true);
   const purged = purgeSeeded();
-  if (purged > 0) console.log(`[db] removed ${purged} synthetic backfill points (history is now real only)`);
+  if (purged > 0)
+    console.log(`[db] removed ${purged} synthetic backfill points (history is now real only)`);
 
   startScheduler();
   console.log(

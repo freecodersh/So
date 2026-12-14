@@ -14,12 +14,12 @@ The upstream endpoint sends **no CORS headers**, so a browser cannot call it fro
 another origin. Something server-side must fetch it. There are two interchangeable
 backends:
 
-| | Local Bun server | Cloudflare Worker |
-|---|---|---|
-| File | `server/index.ts` | `worker/src/index.ts` |
-| Storage | SQLite (`data/live.db`) | D1 (`freebuff-live`) |
-| Sampling | hourly while the workspace is awake | hourly cron, always on |
-| Free? | yes | yes (D1 free plan: 5 GB, 100k writes/day) |
+|          | Local Bun server                    | Cloudflare Worker                         |
+| -------- | ----------------------------------- | ----------------------------------------- |
+| File     | `server/index.ts`                   | `worker/src/index.ts`                     |
+| Storage  | SQLite (`data/live.db`)             | D1 (`freebuff-live`)                      |
+| Sampling | hourly while the workspace is awake | hourly cron, always on                    |
+| Free?    | yes                                 | yes (D1 free plan: 5 GB, 100k writes/day) |
 
 Both expose the same API: `GET /api/overview?hours=24|72|168|all`, `GET /api/health`.
 The Worker also serves the built site from `dist/` as static assets.

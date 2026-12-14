@@ -9,9 +9,63 @@ import { Leaderboard } from "../src/components/Leaderboard";
 import { MixDonut } from "../src/components/MixDonut";
 import type { Overview } from "../src/lib/api";
 
-const res = await fetch(`http://127.0.0.1:${process.env.API_PORT ?? 8787}/api/overview?hours=72`);
-if (!res.ok) throw new Error(`overview ${res.status}`);
-const data = (await res.json()) as Overview;
+/** Uses the running API when available, otherwise a fixture, so the check never needs a server. */
+async function load(): Promise<{ data: Overview; source: string }> {
+  try {
+    const res = await fetch(
+      `http://127.0.0.1:${process.env.API_PORT ?? 8787}/api/overview?hours=all`,
+    );
+    if (!res.ok) throw new Error(`overview ${res.status}`);
+    return { data: (await res.json()) as Overview, source: "live API" };
+  } catch {
+    const now = Date.now();
+    const codes = [
+      "IN",
+      "US",
+      "DE",
+      "ID",
+      "FR",
+      "IT",
+      "GB",
+      "NL",
+      "PH",
+      "IR",
+      "ES",
+      "BD",
+      "NG",
+      "PK",
+    ];
+    const history = Array.from({ length: 24 }, (_, i) => ({
+      t: now - (23 - i) * 3_600_000,
+      total: 7000 + Math.round(Math.sin(i / 3) * 320) + i * 4,
+      seeded: false,
+    }));
+    const data: Overview = {
+      total: history[history.length - 1].total,
+      delta: history[history.length - 1].total - history[history.length - 2].total,
+      deltaPct: 0.4,
+      fetchedAt: now,
+      stale: false,
+      latestSampleAt: now,
+      prevSampleAt: now - 3_600_000,
+      history,
+      countries: codes.map((code, i) => ({
+        code,
+        count: 1200 / (i + 1),
+        previous: 1180 / (i + 1),
+        share: 100 / codes.length,
+        spark: history.slice(-6).map((h) => Math.round(h.total / (i + 4))),
+      })),
+      stats: { samples: 24, low: 6700, high: 7400, avg: 7100 },
+      collection: { samples: 24, firstAt: now - 23 * 3_600_000, seeded: 0 },
+      mix: { countries: 151, topShare: 63, others: 137 },
+      rangeHours: null,
+    };
+    return { data, source: "fixture" };
+  }
+}
+
+const { data, source } = await load();
 
 const checks: [string, boolean][] = [];
 const chart = renderToStaticMarkup(<HistoryChart history={data.history} range="all" />);
@@ -39,6 +93,6 @@ for (const [name, ok] of checks) {
   if (!ok) failed++;
 }
 console.log(
-  `\n${checks.length - failed}/${checks.length} checks passed · ${data.total} live · ${data.history.length} points`,
+  `\n${checks.length - failed}/${checks.length} checks passed · ${data.total} live · ${data.history.length} points · ${source}`,
 );
 if (failed) process.exit(1);

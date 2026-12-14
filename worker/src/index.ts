@@ -47,7 +47,9 @@ async function fetchUpstream(url: string): Promise<LivePayload | null> {
 /** Stores a sample unless this clock hour already has one. Returns the saved total. */
 export async function sample(env: Env, payload: LivePayload, now = Date.now()) {
   const bucket = hourBucket(now);
-  const existing = await env.DB.prepare("SELECT id FROM snapshots WHERE bucket = ?").bind(bucket).first<{ id: number }>();
+  const existing = await env.DB.prepare("SELECT id FROM snapshots WHERE bucket = ?")
+    .bind(bucket)
+    .first<{ id: number }>();
   if (existing) return null;
 
   const countries = payload.countries
@@ -55,21 +57,29 @@ export async function sample(env: Env, payload: LivePayload, now = Date.now()) {
     .map((c) => ({ code: c.countryCode.toUpperCase(), count: Math.round(c.count) }));
 
   const total = Math.round(payload.totalLiveUsers);
-  const inserted = await env.DB.prepare("INSERT OR IGNORE INTO snapshots (bucket, taken_at, total, seeded) VALUES (?, ?, ?, 0)")
+  const inserted = await env.DB.prepare(
+    "INSERT OR IGNORE INTO snapshots (bucket, taken_at, total, seeded) VALUES (?, ?, ?, 0)",
+  )
     .bind(bucket, now, total)
     .run();
 
-  const id = await env.DB.prepare("SELECT id FROM snapshots WHERE bucket = ?").bind(bucket).first<{ id: number }>();
+  const id = await env.DB.prepare("SELECT id FROM snapshots WHERE bucket = ?")
+    .bind(bucket)
+    .first<{ id: number }>();
   if (!id) return null;
 
   const statements = countries.map((c) =>
-    env.DB.prepare("INSERT OR REPLACE INTO country_counts (snapshot_id, code, count) VALUES (?, ?, ?)").bind(id.id, c.code, c.count),
+    env.DB.prepare(
+      "INSERT OR REPLACE INTO country_counts (snapshot_id, code, count) VALUES (?, ?, ?)",
+    ).bind(id.id, c.code, c.count),
   );
   for (let i = 0; i < statements.length; i += 40) {
     await env.DB.batch(statements.slice(i, i + 40));
   }
 
-  console.log(`[poll] saved ${total} live / ${countries.length} countries (bucket ${bucket}, write ${inserted.success})`);
+  console.log(
+    `[poll] saved ${total} live / ${countries.length} countries (bucket ${bucket}, write ${inserted.success})`,
+  );
   return total;
 }
 
@@ -84,7 +94,10 @@ async function overview(env: Env, range: string | null) {
   ).first<{ id: number; takenAt: number; total: number }>();
 
   const [previous, historyRows, countryRows, totals, allTime] = await Promise.all([
-    env.DB.prepare("SELECT id, total FROM snapshots ORDER BY bucket DESC LIMIT 1 OFFSET 1").first<{ id: number; total: number }>(),
+    env.DB.prepare("SELECT id, total FROM snapshots ORDER BY bucket DESC LIMIT 1 OFFSET 1").first<{
+      id: number;
+      total: number;
+    }>(),
     env.DB.prepare(
       `SELECT CAST(taken_at / 3600000 AS INTEGER) * 3600000 AS t, ROUND(AVG(total)) AS total
        FROM snapshots WHERE taken_at >= ? GROUP BY t ORDER BY t ASC`,
@@ -92,14 +105,27 @@ async function overview(env: Env, range: string | null) {
       .bind(since)
       .all<{ t: number; total: number }>(),
     latest
-      ? env.DB.prepare("SELECT code, count FROM country_counts WHERE snapshot_id = ? ORDER BY count DESC LIMIT ?")
+      ? env.DB.prepare(
+          "SELECT code, count FROM country_counts WHERE snapshot_id = ? ORDER BY count DESC LIMIT ?",
+        )
           .bind(latest.id, TOP + 2)
           .all<{ code: string; count: number }>()
       : Promise.resolve({ results: [] as { code: string; count: number }[] }),
-    env.DB.prepare("SELECT COUNT(*) AS samples, MIN(total) AS low, MAX(total) AS high, ROUND(AVG(total)) AS avg, MIN(taken_at) AS firstAt FROM snapshots WHERE taken_at >= ?")
+    env.DB.prepare(
+      "SELECT COUNT(*) AS samples, MIN(total) AS low, MAX(total) AS high, ROUND(AVG(total)) AS avg, MIN(taken_at) AS firstAt FROM snapshots WHERE taken_at >= ?",
+    )
       .bind(since)
-      .first<{ samples: number; low: number | null; high: number | null; avg: number | null; firstAt: number | null }>(),
-    env.DB.prepare("SELECT COUNT(*) AS n, MIN(taken_at) AS firstAt FROM snapshots").first<{ n: number; firstAt: number | null }>(),
+      .first<{
+        samples: number;
+        low: number | null;
+        high: number | null;
+        avg: number | null;
+        firstAt: number | null;
+      }>(),
+    env.DB.prepare("SELECT COUNT(*) AS n, MIN(taken_at) AS firstAt FROM snapshots").first<{
+      n: number;
+      firstAt: number | null;
+    }>(),
   ]);
 
   const countries = countryRows.results ?? [];
@@ -114,7 +140,10 @@ async function overview(env: Env, range: string | null) {
          FROM country_counts cc JOIN snapshots s ON s.id = cc.snapshot_id
          WHERE s.taken_at >= ? AND cc.code = ? GROUP BY t ORDER BY t ASC LIMIT 48`,
       )
-        .bind(hours === null ? Date.now() - 48 * HOUR : Math.max(since, Date.now() - 48 * HOUR), c.code)
+        .bind(
+          hours === null ? Date.now() - 48 * HOUR : Math.max(since, Date.now() - 48 * HOUR),
+          c.code,
+        )
         .all<{ t: number; c: number }>();
       return [c.code, (rows.results ?? []).map((r) => r.c)] as const;
     }),
@@ -124,7 +153,8 @@ async function overview(env: Env, range: string | null) {
   return {
     total,
     delta: previous ? total - previous.total : null,
-    deltaPct: previous && previous.total > 0 ? ((total - previous.total) / previous.total) * 100 : null,
+    deltaPct:
+      previous && previous.total > 0 ? ((total - previous.total) / previous.total) * 100 : null,
     fetchedAt: latest?.takenAt ?? Date.now(),
     stale: false,
     latestSampleAt: latest?.takenAt ?? null,
@@ -146,7 +176,13 @@ async function overview(env: Env, range: string | null) {
     collection: { samples: allTime?.n ?? 0, firstAt: allTime?.firstAt ?? null, seeded: 0 },
     mix: {
       countries: countries.length,
-      topShare: ([...countries].sort((a, b) => b.count - a.count).slice(0, TOP).reduce((acc, c) => acc + c.count, 0) / sum) * 100,
+      topShare:
+        ([...countries]
+          .sort((a, b) => b.count - a.count)
+          .slice(0, TOP)
+          .reduce((acc, c) => acc + c.count, 0) /
+          sum) *
+        100,
       others: Math.max(0, countries.length - TOP),
     },
     rangeHours: hours,
@@ -177,7 +213,9 @@ export default {
     }
 
     if (url.pathname === "/api/health") {
-      const row = await env.DB.prepare("SELECT COUNT(*) AS n, MAX(taken_at) AS latest FROM snapshots").first<{ n: number; latest: number | null }>();
+      const row = await env.DB.prepare(
+        "SELECT COUNT(*) AS n, MAX(taken_at) AS latest FROM snapshots",
+      ).first<{ n: number; latest: number | null }>();
       return json({ ok: true, samples: row?.n ?? 0, latest: row?.latest ?? null });
     }
 
