@@ -170,7 +170,7 @@ export default function App() {
                 Fetched <b>{data ? clock(data.fetchedAt) : "—"}</b>
               </span>
               <span>
-                Hourly sample <b>{data ? timeAgo(data.latestSampleAt) : "—"}</b>
+                Last sample <b>{data ? timeAgo(data.latestSampleAt) : "—"}</b>
               </span>
               <span>
                 Peak window <b>{peak !== null ? nf.format(peak) : "—"}</b>

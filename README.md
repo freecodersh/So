@@ -9,10 +9,10 @@ Live: <https://so.freecoder-32a.workers.dev>
 ## What it does
 
 - Fetches `https://freebuff.com/api/live` (total live users + per-country counts).
-- Stores **one row per 5-minute slot** with the full country breakdown, permanently —
-  no pruning, no rolling window. That is ~90k rows/day (288 slots × ~155 countries,
-  plus index writes) against the free D1 allowance of 100k/day: it fits, but with
-  little headroom. Trim `TOP` or drop to 10-minute slots if you need slack.
+- Stores **one row per 5-minute slot**, permanently — no pruning, no rolling window.
+  The country breakdown rides along as a JSON column (`countries_json`), so a sample
+  costs 2 row-writes instead of ~465. That is ~576 writes/day against the free D1
+  allowance of 100k/day (~0.6%), and ~2 MB of growth every ten days.
 - Draws a starfield dashboard: history chart with an **ALL** range, spinning planet,
   sector leaderboard, and orbital distribution donut.
 

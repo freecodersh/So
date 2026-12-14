@@ -28,10 +28,12 @@ dashboard (history chart, spinning globe, country leaderboard, mix donut).
 - **Upstream payload is the only real source.** `/api/live` returns `totalLiveUsers`,
   `countries[{countryCode,count}]`, `generatedAt`. Cache is 60s, so polling once a
   minute for the headline is fine.
-- **Sampling is one row per 5-minute slot, including every country.** The owner asked
-  for full 5-minute fidelity and accepted the quota risk: ~90k rows written/day
-  (288 slots x ~155 countries + index writes) against 100k/day free. If writes start
-  failing, widen `SLOT` to 10 min or lower `TOP`.
+- **Sampling is one row per 5-minute slot, countries stored as JSON.** The breakdown
+  lives in `snapshots.countries_json`, not one row per country: a sample is 1 row +
+  1 index = ~576 writes/day (0.6% of the 100k free allowance) instead of ~135k.
+  `country_counts` survives only as a legacy fallback for pre-JSON rows — every read
+  path (`latestCountries`, `countrySeries`, `/api/export`) tries JSON first.
+- Sparklines are computed in JS from the last ~600 JSON samples, not a SQL join.
 - **First run seeds 72h of _estimated_ backfill** (`snapshots.seeded = 1`, deterministic
   PRNG) so the chart has a shape on day one. The UI draws estimates as a dashed cyan
   line and the tooltip says "estimated". Real samples append over them. Seeding is

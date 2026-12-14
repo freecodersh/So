@@ -15,7 +15,8 @@ db.exec(`
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     taken_at INTEGER NOT NULL,
     total INTEGER NOT NULL,
-    seeded INTEGER NOT NULL DEFAULT 0
+    seeded INTEGER NOT NULL DEFAULT 0,
+    countries_json TEXT
   );
   CREATE UNIQUE INDEX IF NOT EXISTS snapshots_taken_at ON snapshots(taken_at);
 
@@ -33,13 +34,16 @@ db.exec(`
   );
 `);
 
+// Databases created before the JSON column need it added once.
+const snapshotCols = db.query("PRAGMA table_info(snapshots)").all() as { name: string }[];
+if (!snapshotCols.some((c) => c.name === "countries_json")) {
+  db.exec("ALTER TABLE snapshots ADD COLUMN countries_json TEXT");
+}
+
 export type Snapshot = { id: number; takenAt: number; total: number; seeded: number };
 
 const insertSnapshotStmt = db.prepare(
-  "INSERT OR IGNORE INTO snapshots (taken_at, total, seeded) VALUES (?, ?, ?)",
-);
-const insertCountryStmt = db.prepare(
-  "INSERT OR REPLACE INTO country_counts (snapshot_id, code, count) VALUES (?, ?, ?)",
+  "INSERT OR IGNORE INTO snapshots (taken_at, total, seeded, countries_json) VALUES (?, ?, ?, ?)",
 );
 const snapshotByIdStmt = db.prepare(
   "SELECT id, taken_at AS takenAt, total, seeded FROM snapshots WHERE id = ?",
@@ -51,17 +55,15 @@ export function saveSnapshot(
   countries: { countryCode: string; count: number }[],
   seeded = false,
 ) {
-  insertSnapshotStmt.run(at, total, seeded ? 1 : 0);
+  // The breakdown rides along as JSON: 1 row per sample instead of ~155.
+  const map: Record<string, number> = {};
+  for (const c of countries) map[c.countryCode] = c.count;
+  insertSnapshotStmt.run(at, total, seeded ? 1 : 0, JSON.stringify(map));
   const row = db.query("SELECT id FROM snapshots WHERE taken_at = ?").get(at) as {
     id: number;
   } | null;
   if (!row) return null;
-  const snapshot = snapshotByIdStmt.get(row.id) as Snapshot;
-  const tx = db.transaction(() => {
-    for (const c of countries) insertCountryStmt.run(snapshot.id, c.countryCode, c.count);
-  });
-  tx();
-  return snapshot;
+  return snapshotByIdStmt.get(row.id) as Snapshot;
 }
 
 export function latestSnapshot(includeSeeded = true): Snapshot | null {
@@ -117,18 +119,30 @@ export function history(hours: number | null): HistoryPoint[] {
 
 export type CountryRow = { code: string; count: number; previous: number | null };
 
-export function latestCountries(snapshotId: number, previousId: number | null): CountryRow[] {
-  const rows = db
-    .query("SELECT code, count FROM country_counts WHERE snapshot_id = ? ORDER BY count DESC")
-    .all(snapshotId) as { code: string; count: number }[];
-  if (rows.length === 0) return [];
-  const prev = new Map<string, number>();
-  if (previousId) {
-    const prevRows = db
-      .query("SELECT code, count FROM country_counts WHERE snapshot_id = ?")
-      .all(previousId) as { code: string; count: number }[];
-    for (const p of prevRows) prev.set(p.code, p.count);
+function mapFor(id: number): Record<string, number> {
+  const row = db.query("SELECT countries_json AS json FROM snapshots WHERE id = ?").get(id) as {
+    json: string | null;
+  } | null;
+  if (row?.json) {
+    try {
+      return JSON.parse(row.json) as Record<string, number>;
+    } catch {
+      return {};
+    }
   }
+  // Legacy rows kept their breakdown in country_counts.
+  const legacy = db
+    .query("SELECT code, count FROM country_counts WHERE snapshot_id = ?")
+    .all(id) as { code: string; count: number }[];
+  return Object.fromEntries(legacy.map((r) => [r.code, r.count]));
+}
+
+export function latestCountries(snapshotId: number, previousId: number | null): CountryRow[] {
+  const rows = Object.entries(mapFor(snapshotId))
+    .map(([code, count]) => ({ code, count }))
+    .sort((a, b) => b.count - a.count);
+  if (rows.length === 0) return [];
+  const prev = new Map<string, number>(Object.entries(previousId ? mapFor(previousId) : {}));
   return rows.map((r) => ({
     code: r.code,
     count: r.count,
@@ -136,25 +150,52 @@ export function latestCountries(snapshotId: number, previousId: number | null): 
   }));
 }
 
-/** Hourly per-country series for the last N hours, keyed by ISO2 code. */
+/** Per-country series for the last N hours, keyed by ISO2 code. */
 export function countrySeries(codes: string[], hours: number): Record<string, number[]> {
   const out: Record<string, number[]> = {};
   for (const c of codes) out[c] = [];
   if (codes.length === 0) return out;
+
   const since = Date.now() - hours * 3_600_000;
-  const placeholders = codes.map(() => "?").join(",");
   const rows = db
     .query(
-      `SELECT cc.code AS code,
-              CAST(s.taken_at / 3600000 AS INTEGER) * 3600000 AS t,
-              ROUND(AVG(cc.count)) AS c
-       FROM country_counts cc
-       JOIN snapshots s ON s.id = cc.snapshot_id
-       WHERE s.taken_at >= ? AND cc.code IN (${placeholders})
-       GROUP BY code, t ORDER BY t ASC`,
+      `SELECT taken_at AS t, countries_json AS json FROM snapshots
+       WHERE countries_json IS NOT NULL AND taken_at >= ?
+       ORDER BY taken_at ASC`,
     )
-    .all(since, ...codes) as { code: string; t: number; c: number }[];
-  for (const r of rows) out[r.code]?.push(r.c);
+    .all(since) as { t: number; json: string }[];
+
+  // Bundle 5-minute samples into hourly points in memory.
+  const hourly = new Map<number, Map<string, number[]>>();
+  for (const row of rows) {
+    const key = Math.floor(row.t / 3_600_000);
+    let bucket = hourly.get(key);
+    if (!bucket) {
+      bucket = new Map();
+      hourly.set(key, bucket);
+    }
+    let parsed: Record<string, number> = {};
+    try {
+      parsed = JSON.parse(row.json) as Record<string, number>;
+    } catch {
+      continue;
+    }
+    for (const code of codes) {
+      if (!(code in parsed)) continue;
+      const arr = bucket.get(code) ?? [];
+      arr.push(parsed[code]);
+      bucket.set(code, arr);
+    }
+  }
+
+  for (const code of codes) {
+    out[code] = [...hourly.values()]
+      .map((bucket) => {
+        const values = bucket.get(code);
+        return values && values.length ? Math.round(values.reduce((a, b) => a + b, 0) / values.length) : null;
+      })
+      .filter((v): v is number => v !== null);
+  }
   return out;
 }
 

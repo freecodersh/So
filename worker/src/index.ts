@@ -40,16 +40,17 @@ const SCHEMA = [
      bucket INTEGER NOT NULL UNIQUE,
      taken_at INTEGER NOT NULL,
      total INTEGER NOT NULL,
-     seeded INTEGER NOT NULL DEFAULT 0
+     seeded INTEGER NOT NULL DEFAULT 0,
+     countries_json TEXT
    )`,
   `CREATE INDEX IF NOT EXISTS snapshots_bucket ON snapshots(bucket)`,
+  // Legacy per-row breakdown, kept only so old samples stay readable.
   `CREATE TABLE IF NOT EXISTS country_counts (
      snapshot_id INTEGER NOT NULL,
      code TEXT NOT NULL,
      count INTEGER NOT NULL,
      PRIMARY KEY (snapshot_id, code)
    )`,
-  `CREATE INDEX IF NOT EXISTS country_counts_code ON country_counts(code)`,
 ];
 
 let schemaReady: Promise<void> | null = null;
@@ -59,6 +60,11 @@ export function ensureSchema(env: Env): Promise<void> {
   if (!schemaReady) {
     schemaReady = (async () => {
       for (const statement of SCHEMA) await env.DB.prepare(statement).run();
+      // Databases created before the JSON column need it added once.
+      const cols = await env.DB.prepare("PRAGMA table_info(snapshots)").all<{ name: string }>();
+      if (!(cols.results ?? []).some((c) => c.name === "countries_json")) {
+        await env.DB.prepare("ALTER TABLE snapshots ADD COLUMN countries_json TEXT").run();
+      }
     })().catch((err) => {
       schemaReady = null;
       throw err;
@@ -85,42 +91,42 @@ async function fetchUpstream(url: string): Promise<LivePayload | null> {
   }
 }
 
-/** Stores one row per 5-minute slot, including the full country breakdown. */
+/**
+ * Stores one row per 5-minute slot. The country breakdown rides along as a JSON
+ * column, so a sample costs 2 row-writes instead of ~465 (155 rows x 3 indexes).
+ */
 export async function sample(env: Env, payload: LivePayload, now = Date.now()) {
   await ensureSchema(env);
   const bucket = slotBucket(now);
-  const existing = await env.DB.prepare("SELECT id FROM snapshots WHERE bucket = ?")
-    .bind(bucket)
-    .first<{ id: number }>();
-  if (existing) return null;
 
   const total = Math.round(payload.totalLiveUsers);
-  await env.DB.prepare("INSERT OR IGNORE INTO snapshots (bucket, taken_at, total, seeded) VALUES (?, ?, ?, 0)")
-    .bind(bucket, now, total)
-    .run();
-
-  const id = await env.DB.prepare("SELECT id FROM snapshots WHERE bucket = ?")
-    .bind(bucket)
-    .first<{ id: number }>();
-  if (!id) return null;
-
-  const countries = payload.countries
-    .filter((c) => c && typeof c.countryCode === "string" && Number.isFinite(c.count))
-    .map((c) => ({ code: c.countryCode.toUpperCase(), count: Math.round(c.count) }));
-
-  const statements = countries.map((c) =>
-    env.DB.prepare("INSERT OR REPLACE INTO country_counts (snapshot_id, code, count) VALUES (?, ?, ?)").bind(
-      id.id,
-      c.code,
-      c.count,
-    ),
-  );
-  for (let i = 0; i < statements.length; i += 40) {
-    await env.DB.batch(statements.slice(i, i + 40));
+  const countries: Record<string, number> = {};
+  for (const c of payload.countries) {
+    if (!c || typeof c.countryCode !== "string" || !Number.isFinite(c.count)) continue;
+    countries[c.countryCode.toUpperCase()] = Math.round(c.count);
   }
 
-  console.log(`[poll] saved total ${total} + ${countries.length} countries (slot ${bucket})`);
+  const res = await env.DB.prepare(
+    "INSERT OR IGNORE INTO snapshots (bucket, taken_at, total, seeded, countries_json) VALUES (?, ?, ?, 0, ?)",
+  )
+    .bind(bucket, now, total, JSON.stringify(countries))
+    .run();
+
+  if (!res.meta.changes) return null;
+  console.log(`[poll] saved total ${total} + ${Object.keys(countries).length} countries (slot ${bucket})`);
   return total;
+}
+
+type CountryMap = Record<string, number>;
+
+function parseCountries(json: string | null): CountryMap {
+  if (!json) return {};
+  try {
+    const parsed = JSON.parse(json) as unknown;
+    return parsed && typeof parsed === "object" ? (parsed as CountryMap) : {};
+  } catch {
+    return {};
+  }
 }
 
 async function overview(env: Env, range: string | null) {
@@ -136,10 +142,10 @@ async function overview(env: Env, range: string | null) {
   const since = hours === null ? 0 : Date.now() - hours * HOUR;
 
   const latest = await env.DB.prepare(
-    "SELECT id, taken_at AS takenAt, total FROM snapshots ORDER BY bucket DESC LIMIT 1",
-  ).first<{ id: number; takenAt: number; total: number }>();
+    "SELECT id, taken_at AS takenAt, total, countries_json AS json FROM snapshots ORDER BY bucket DESC LIMIT 1",
+  ).first<{ id: number; takenAt: number; total: number; json: string | null }>();
 
-  const [previous, historyRows, countryRows, realCountries, totals, allTime] = await Promise.all([
+  const [previous, historyRows, countryRows, totals, allTime] = await Promise.all([
     env.DB.prepare("SELECT id, total FROM snapshots ORDER BY bucket DESC LIMIT 1 OFFSET 1").first<{
       id: number;
       total: number;
@@ -150,17 +156,13 @@ async function overview(env: Env, range: string | null) {
     )
       .bind(bucketMs, bucketMs, since)
       .all<{ t: number; total: number }>(),
-    env.DB.prepare(
-      `SELECT code, count FROM country_counts
-       WHERE snapshot_id = (SELECT MAX(snapshot_id) FROM country_counts)
-       ORDER BY count DESC LIMIT ?`,
-    )
-      .bind(TOP + 2)
-      .all<{ code: string; count: number }>(),
-    env.DB.prepare(
-      `SELECT COUNT(*) AS n, SUM(count) AS sum FROM country_counts
-       WHERE snapshot_id = (SELECT MAX(snapshot_id) FROM country_counts)`,
-    ).first<{ n: number; sum: number }>(),
+    latest && !latest.json
+      ? env.DB.prepare(
+          `SELECT code, count FROM country_counts WHERE snapshot_id = ? ORDER BY count DESC`,
+        )
+          .bind(latest.id)
+          .all<{ code: string; count: number }>()
+      : Promise.resolve({ results: [] as { code: string; count: number }[] }),
     env.DB.prepare(
       "SELECT COUNT(*) AS samples, MIN(total) AS low, MAX(total) AS high, ROUND(AVG(total)) AS avg, MIN(taken_at) AS firstAt FROM snapshots WHERE taken_at >= ?",
     )
@@ -178,31 +180,51 @@ async function overview(env: Env, range: string | null) {
     }>(),
   ]);
 
-  const countries = countryRows.results ?? [];
-  const sparkBucket = hours === null ? 6 * HOUR : HOUR;
-  const countryCount = realCountries?.n ?? countries.length;
-  const sum = realCountries?.sum ?? (countries.reduce((acc, c) => acc + c.count, 0) || 1);
+  const current: CountryMap = latest?.json
+    ? parseCountries(latest.json)
+    : Object.fromEntries(((countryRows as { results?: { code: string; count: number }[] }).results ?? []).map((r) => [r.code, r.count]));
+  const countries = Object.entries(current)
+    .map(([code, count]) => ({ code, count }))
+    .sort((a, b) => b.count - a.count);
+  const countryCount = countries.length;
+  const sum = countries.reduce((acc, c) => acc + c.count, 0) || 1;
   const total = latest?.total ?? 0;
 
   const top = countries.slice(0, TOP);
-  const sparks = await Promise.all(
-    top.map(async (c) => {
-      const rows = await env.DB.prepare(
-        `SELECT CAST(s.taken_at / ? AS INTEGER) * ? AS t, ROUND(AVG(cc.count)) AS c
-         FROM country_counts cc JOIN snapshots s ON s.id = cc.snapshot_id
-         WHERE s.taken_at >= ? AND cc.code = ? GROUP BY t ORDER BY t ASC LIMIT 48`,
-      )
-        .bind(
-          sparkBucket,
-          sparkBucket,
-          hours === null ? Date.now() - 48 * HOUR : Math.max(since, Date.now() - 48 * HOUR),
-          c.code,
-        )
-        .all<{ t: number; c: number }>();
-      return [c.code, (rows.results ?? []).map((r) => r.c)] as const;
-    }),
-  );
-  const sparkMap = Object.fromEntries(sparks);
+
+  // Sparklines: recent samples read once, bundled into hourly points in JS.
+  const recent = await env.DB.prepare(
+    `SELECT taken_at AS t, countries_json AS json FROM snapshots
+     WHERE countries_json IS NOT NULL AND taken_at >= ?
+     ORDER BY taken_at DESC LIMIT 600`,
+  )
+    .bind(Date.now() - 48 * HOUR)
+    .all<{ t: number; json: string }>();
+
+  const hourly = new Map<number, Map<string, number[]>>();
+  for (const row of (recent.results ?? []).slice().reverse()) {
+    const hourKey = Math.floor(row.t / HOUR);
+    let bucketMap = hourly.get(hourKey);
+    if (!bucketMap) {
+      bucketMap = new Map();
+      hourly.set(hourKey, bucketMap);
+    }
+    for (const [code, count] of Object.entries(parseCountries(row.json))) {
+      const arr = bucketMap.get(code) ?? [];
+      arr.push(count);
+      bucketMap.set(code, arr);
+    }
+  }
+
+  const sparkMap: Record<string, number[]> = {};
+  for (const c of top) {
+    sparkMap[c.code] = [...hourly.values()]
+      .map((bucketMap) => {
+        const values = bucketMap.get(c.code);
+        return values && values.length ? Math.round(values.reduce((a, b) => a + b, 0) / values.length) : null;
+      })
+      .filter((v): v is number => v !== null);
+  }
 
   return {
     total,
@@ -231,8 +253,7 @@ async function overview(env: Env, range: string | null) {
     mix: {
       countries: countryCount,
       topShare:
-        ([...countries]
-          .sort((a, b) => b.count - a.count)
+        (countries
           .slice(0, TOP)
           .reduce((acc, c) => acc + c.count, 0) /
           sum) *
@@ -248,37 +269,40 @@ const CHUNK = 400;
 /** Everything ever stored, in compact form. Streams no data, just builds one JSON doc. */
 async function exportAll(env: Env): Promise<Response> {
   await ensureSchema(env);
-  const out: { t: number; total: number; c?: Record<string, number> }[] = [];
+  const out: { t: number; total: number; c?: CountryMap }[] = [];
   let cursor = 0;
 
   for (;;) {
     const rows = await env.DB.prepare(
-      `SELECT id, taken_at AS t, total FROM snapshots WHERE id > ? ORDER BY id ASC LIMIT ?`,
+      `SELECT id, taken_at AS t, total, countries_json AS json
+       FROM snapshots WHERE id > ? ORDER BY id ASC LIMIT ?`,
     )
       .bind(cursor, CHUNK)
-      .all<{ id: number; t: number; total: number }>();
+      .all<{ id: number; t: number; total: number; json: string | null }>();
     const batch = rows.results ?? [];
     if (batch.length === 0) break;
     cursor = batch[batch.length - 1].id;
 
-    const ids = batch.map((b) => b.id);
-    const placeholders = ids.map(() => "?").join(",");
-    const counts = await env.DB.prepare(
-      `SELECT snapshot_id AS id, code, count FROM country_counts WHERE snapshot_id IN (${placeholders})`,
-    )
-      .bind(...ids)
-      .all<{ id: number; code: string; count: number }>();
-
-    const byId = new Map<number, Record<string, number>>();
-    for (const c of counts.results ?? []) {
-      const map = byId.get(c.id) ?? {};
-      map[c.code] = c.count;
-      byId.set(c.id, map);
+    // Older rows kept their breakdown in country_counts.
+    const legacyIds = batch.filter((b) => !b.json).map((b) => b.id);
+    const legacy = new Map<number, CountryMap>();
+    if (legacyIds.length) {
+      const placeholders = legacyIds.map(() => "?").join(",");
+      const counts = await env.DB.prepare(
+        `SELECT snapshot_id AS id, code, count FROM country_counts WHERE snapshot_id IN (${placeholders})`,
+      )
+        .bind(...legacyIds)
+        .all<{ id: number; code: string; count: number }>();
+      for (const c of counts.results ?? []) {
+        const map = legacy.get(c.id) ?? {};
+        map[c.code] = c.count;
+        legacy.set(c.id, map);
+      }
     }
 
     for (const row of batch) {
-      const countries = byId.get(row.id);
-      out.push(countries ? { t: row.t, total: row.total, c: countries } : { t: row.t, total: row.total });
+      const c = row.json ? parseCountries(row.json) : legacy.get(row.id);
+      out.push(c && Object.keys(c).length > 0 ? { t: row.t, total: row.total, c } : { t: row.t, total: row.total });
     }
     if (batch.length < CHUNK) break;
   }
