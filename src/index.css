@@ -995,23 +995,24 @@ body::after {
   object-position: center 42%;
 }
 
-/* heavy wash: keep the console legible over bright nebulosity */
+/* Edge-only vignette: the centre stays clear so the nebula reads, panels carry
+   their own backgrounds for text contrast. */
 .backdrop::after {
   content: "";
   position: absolute;
   inset: 0;
   background:
-    radial-gradient(120% 90% at 50% 0%, rgba(3, 5, 11, 0.5) 0%, rgba(3, 5, 11, 0.82) 55%, #03050b 100%),
-    linear-gradient(180deg, rgba(3, 5, 11, 0.55) 0%, rgba(3, 5, 11, 0.72) 100%);
+    radial-gradient(135% 115% at 50% 42%, rgba(3, 5, 11, 0) 0%, rgba(3, 5, 11, 0.1) 42%, rgba(3, 5, 11, 0.78) 100%),
+    linear-gradient(180deg, rgba(3, 5, 11, 0.82) 0%, rgba(3, 5, 11, 0.12) 18%, rgba(3, 5, 11, 0.14) 70%, rgba(3, 5, 11, 0.86) 100%);
 }
 
 :root[data-theme="light"] .backdrop::after {
   background:
-    radial-gradient(120% 90% at 50% 0%, rgba(242, 244, 250, 0.86) 0%, rgba(242, 244, 250, 0.94) 60%, #eef1f8 100%);
+    radial-gradient(135% 115% at 50% 42%, rgba(242, 244, 250, 0.1) 0%, rgba(242, 244, 250, 0.5) 45%, rgba(238, 241, 248, 0.95) 100%);
 }
 
 .backdrop img {
-  filter: saturate(0.85) contrast(1.05);
+  filter: saturate(1.06) contrast(1.03) brightness(1.04);
   animation: backdropDrift 90s ease-in-out infinite alternate;
 }
 

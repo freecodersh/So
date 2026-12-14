@@ -38,8 +38,12 @@ dashboard (history chart, spinning globe, country leaderboard, mix donut).
   Sources: Webb Carina "Cosmic Cliffs", GALEX Helix Nebula, JPL black-hole jet and tidal
   disruption artist concepts — public NASA imagery, attributed on screen.
 - `/api/series?hours=&codes=` returns per-country points in the SAME buckets as
-  `/api/overview` history, so the overlay shares one x axis. Country lines use a second
-  y scale (right-hand labels) because counts are far below the global total.
+  `/api/overview` history, so the overlay shares one x axis. With countries on, the chart
+  becomes a stacked area chart: each country is a band, a neutral "rest" band fills up to
+  the total, and the total line sits on top. The y axis switches to a true zero baseline
+  (popover-free, no second axis); with countries off it autoscales for small swings.
+  Band geometry is straight-edged on purpose — smoothing stacked areas lets one band
+  slip under the next.
 - Extra visualisations: `Pulse.tsx` (270° load gauge with tick ring, floor/mean/ceiling
   readouts) and `CadenceStrip.tsx` (60-cell change histogram, accent for rises, red for
   drops). Both sit in the `.grid-trio` row with the donut.

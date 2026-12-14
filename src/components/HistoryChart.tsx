@@ -4,7 +4,7 @@ import { clock, compact, nf, smoothPath } from "../lib/format";
 
 const W = 900;
 const H = 268;
-const PAD = { top: 16, right: 46, bottom: 26, left: 48 };
+const PAD = { top: 16, right: 16, bottom: 26, left: 48 };
 
 export type OverlaySeries = { code: string; points: { t: number; v: number }[] };
 
@@ -12,14 +12,18 @@ type Props = {
   history: HistoryPoint[];
   range: Range;
   overlays?: OverlaySeries[];
-  /** Show the right-hand axis for overlays. */
-  dualAxis?: boolean;
+  /** Stack country series as area bands under the total line, zero-based axis. */
+  bands?: boolean;
 };
 
-/** Distinct line colours for country overlays, independent of the accent palette. */
+/** Distinct band colours for country overlays, independent of the accent palette. */
 export const OVERLAY_COLORS = ["#6fe3ff", "#ffc46b", "#ff8ec4", "#5ef2b0", "#bda4ff", "#ff9270"];
 
-export function HistoryChart({ history, range, overlays = [], dualAxis = false }: Props) {
+const OTHER_COLOR = "#7c8ea6";
+
+export const colorForIndex = (i: number) => OVERLAY_COLORS[i % OVERLAY_COLORS.length];
+
+export function HistoryChart({ history, range, overlays = [], bands = false }: Props) {
   const [hover, setHover] = useState<number | null>(null);
 
   const model = useMemo(() => {
@@ -27,11 +31,20 @@ export function HistoryChart({ history, range, overlays = [], dualAxis = false }
     const t0 = history[0].t;
     const t1 = Math.max(history[history.length - 1].t, t0 + 3_600_000);
     const values = history.map((p) => p.total);
-    let lo = Math.min(...values);
+
+    // Bands need a shared, honest zero baseline so areas are comparable; the plain
+    // line keeps its zoomed scale for reading small swings.
+    let lo = 0;
     let hi = Math.max(...values);
-    const pad = Math.max(24, (hi - lo) * 0.22);
-    lo = Math.max(0, lo - pad);
-    hi = hi + pad;
+    if (bands) {
+      hi = Math.max(1, hi) * 1.06;
+    } else {
+      const min = Math.min(...values);
+      const pad = Math.max(24, (hi - min) * 0.22);
+      lo = Math.max(0, min - pad);
+      hi = hi + pad;
+    }
+
     const x = (t: number) => PAD.left + ((t - t0) / (t1 - t0)) * (W - PAD.left - PAD.right);
     const y = (v: number) => PAD.top + (1 - (v - lo) / (hi - lo)) * (H - PAD.top - PAD.bottom);
     const points = history.map((p) => ({ ...p, px: x(p.t), py: y(p.total) }));
@@ -42,30 +55,71 @@ export function HistoryChart({ history, range, overlays = [], dualAxis = false }
     const ticksX = 5;
     const xTicks = Array.from({ length: ticksX + 1 }, (_, i) => t0 + ((t1 - t0) * i) / ticksX);
 
-    const seededPoints = points
-      .filter((p) => p.seeded)
-      .map((p) => [p.px, p.py] as [number, number]);
+    const seededPoints = points.filter((p) => p.seeded).map((p) => [p.px, p.py] as [number, number]);
     const firstReal = points.findIndex((p) => !p.seeded);
     const realPoints =
       firstReal > 0
         ? points.slice(firstReal - 1).map((p) => [p.px, p.py] as [number, number])
         : points.map((p) => [p.px, p.py] as [number, number]);
 
-    const area = `${smoothPath(points.map((p) => [p.px, p.py] as [number, number]))} L${points[points.length - 1].px},${H - PAD.bottom} L${points[0].px},${H - PAD.bottom} Z`;
+    const area = `${smoothPath(points.map((p) => [p.px, p.py] as [number, number]))} L${
+      points[points.length - 1].px
+    },${H - PAD.bottom} L${points[0].px},${H - PAD.bottom} Z`;
 
-    // Overlays share the x axis but get their own y scale (country counts are far
-    // smaller than the global total), so they stay legible without lying.
-    const maxOverlay = Math.max(
-      1,
-      ...overlays.flatMap((s) => s.points.map((p) => p.v)),
-    );
-    const yRight = (v: number) => PAD.top + (1 - v / (maxOverlay * 1.12)) * (H - PAD.top - PAD.bottom);
-    const drawn = overlays.map((s) => ({
-      code: s.code,
-      pts: s.points
-        .filter((p) => p.t >= t0 - 1 && p.t <= t1 + 1)
-        .map((p) => ({ t: p.t, v: p.v, px: x(p.t), py: yRight(p.v) })),
-    }));
+    // Per-country values aligned to each history point. Series share the same
+    // five-minute buckets as the total, so an exact timestamp match is normal.
+    const lookups = overlays.map((s) => {
+      const map = new Map<number, number>();
+      for (const p of s.points) map.set(p.t, p.v);
+      return { code: s.code, map, pts: s.points };
+    });
+
+    const valueAt = (map: Map<number, number>, t: number) => {
+      const exact = map.get(t);
+      if (exact !== undefined) return exact;
+      let best = 0;
+      let dist = Infinity;
+      for (const [pt, v] of map) {
+        const d = Math.abs(pt - t);
+        if (d < dist) {
+          dist = d;
+          best = v;
+        }
+      }
+      return dist <= 15 * 60_000 ? best : 0;
+    };
+
+    // Cumulative stack per point, plus the remainder band so the stack meets the
+    // total line instead of stopping short.
+    const stack = history.map((h) => {
+      const vals = lookups.map((l) => valueAt(l.map, h.t));
+      const sum = vals.reduce((a, b) => a + b, 0);
+      const rest = Math.max(0, h.total - sum);
+      return { t: h.t, vals, rest, sum, total: h.total };
+    });
+
+    const bandGeom = lookups.map((l, k) => {
+      const cum = (i: number) =>
+        stack[i].vals.slice(0, k).reduce((a, b) => a + b, 0);
+      const top = stack.map((_, i) => cum(i) + stack[i].vals[k]);
+      const bot = stack.map((_, i) => cum(i));
+      return { code: l.code, top, bot };
+    });
+
+    const restGeom = {
+      top: stack.map((s) => s.sum + s.rest),
+      bot: stack.map((s) => s.sum),
+    };
+
+    /** Straight-edged band: smoothing stacked areas can push one under the next. */
+    const bandPath = (top: number[], bot: number[]) => {
+      const up = points.map((p, i) => `${i === 0 ? "M" : "L"}${p.px.toFixed(1)},${y(top[i]).toFixed(1)}`);
+      const down = points
+        .map((p, i) => ({ p, i }))
+        .reverse()
+        .map(({ p, i }) => `L${p.px.toFixed(1)},${y(bot[i]).toFixed(1)}`);
+      return `${up.join(" ")} ${down.join(" ")} Z`;
+    };
 
     return {
       points,
@@ -79,11 +133,16 @@ export function HistoryChart({ history, range, overlays = [], dualAxis = false }
       t1,
       lo,
       hi,
-      maxOverlay,
-      yRight,
-      drawn,
+      stack,
+      bands: bandGeom.map((b, k) => ({
+        code: b.code,
+        color: colorForIndex(k),
+        d: bandPath(b.top, b.bot),
+        last: b.top[b.top.length - 1] - b.bot[b.bot.length - 1],
+      })),
+      other: { d: bandPath(restGeom.top, restGeom.bot), last: restGeom.top[restGeom.top.length - 1] - restGeom.bot[restGeom.bot.length - 1] },
     };
-  }, [history, overlays]);
+  }, [history, overlays, bands]);
 
   if (!model) {
     return (
@@ -94,6 +153,7 @@ export function HistoryChart({ history, range, overlays = [], dualAxis = false }
   }
 
   const active = hover !== null ? model.points[hover] : null;
+  const activeStack = hover !== null ? model.stack[hover] : null;
 
   const onMove = (event: PointerEvent<SVGSVGElement>) => {
     const rect = (event.currentTarget as SVGSVGElement).getBoundingClientRect();
@@ -110,37 +170,23 @@ export function HistoryChart({ history, range, overlays = [], dualAxis = false }
     setHover(best);
   };
 
-  // nearest overlay sample to the hovered time
-  const overlayAtHover = active
-    ? model.drawn
-        .map((s) => {
-          let best: { v: number } | null = null;
-          let dist = Infinity;
-          for (const p of s.pts) {
-            const d = Math.abs(p.t - active.t);
-            if (d < dist) {
-              dist = d;
-              best = p;
-            }
-          }
-          return { code: s.code, v: best?.v ?? null };
-        })
-        .filter((s) => s.v !== null)
-    : [];
-
   return (
     <div className="chart-wrap">
       <svg
         viewBox={`0 0 ${W} ${H}`}
         role="img"
-        aria-label="Live builders over time, with per-country overlays"
+        aria-label={
+          bands
+            ? "Live builders over time with countries stacked as area bands"
+            : "Live builders over time"
+        }
         onPointerMove={onMove}
         onPointerLeave={() => setHover(null)}
       >
         <defs>
           <linearGradient id="areaFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.28" />
-            <stop offset="70%" stopColor="var(--accent-2)" stopOpacity="0.06" />
+            <stop offset="0%" stopColor="var(--accent)" stopOpacity={bands ? "0.1" : "0.28"} />
+            <stop offset="70%" stopColor="var(--accent-2)" stopOpacity="0.05" />
             <stop offset="100%" stopColor="var(--accent-2)" stopOpacity="0" />
           </linearGradient>
           <linearGradient id="lineGrad" x1="0" y1="0" x2="1" y2="0">
@@ -194,7 +240,40 @@ export function HistoryChart({ history, range, overlays = [], dualAxis = false }
           </text>
         ))}
 
-        <path d={model.area} fill="url(#areaFill)" />
+        {!bands && <path d={model.area} fill="url(#areaFill)" />}
+
+        {/* stacked country bands, drawn bottom-up so each sits on the previous */}
+        {bands && (
+          <g className="bands">
+            {model.bands.map((b) => (
+              <path
+                key={b.code}
+                d={b.d}
+                fill={b.color}
+                fillOpacity="0.34"
+                stroke={b.color}
+                strokeOpacity="0.85"
+                strokeWidth="1.1"
+                strokeLinejoin="round"
+                vectorEffect="non-scaling-stroke"
+                data-band={b.code}
+              />
+            ))}
+            {model.other.last > 0.5 && (
+              <path
+                d={model.other.d}
+                fill={OTHER_COLOR}
+                fillOpacity="0.16"
+                stroke={OTHER_COLOR}
+                strokeOpacity="0.42"
+                strokeWidth="1"
+                strokeLinejoin="round"
+                vectorEffect="non-scaling-stroke"
+                data-band="__rest"
+              />
+            )}
+          </g>
+        )}
 
         {model.seededPoints.length > 1 && (
           <path
@@ -215,59 +294,10 @@ export function HistoryChart({ history, range, overlays = [], dualAxis = false }
           strokeWidth="2.4"
           strokeLinecap="round"
           vectorEffect="non-scaling-stroke"
-          opacity={model.drawn.length ? 0.4 : 1}
+          className="total-line"
         />
 
-        {/* country overlays, right-hand scale */}
-        {dualAxis &&
-          model.drawn.map((s, i) => {
-            const color = OVERLAY_COLORS[i % OVERLAY_COLORS.length];
-            if (s.pts.length === 0) return null;
-            return (
-              <g key={s.code}>
-                <path
-                  d={smoothPath(s.pts.map((p) => [p.px, p.py] as [number, number]))}
-                  fill="none"
-                  stroke={color}
-                  strokeWidth="1.7"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  vectorEffect="non-scaling-stroke"
-                  opacity="0.92"
-                />
-                <circle
-                  cx={s.pts[s.pts.length - 1].px}
-                  cy={s.pts[s.pts.length - 1].py}
-                  r="2.6"
-                  fill={color}
-                />
-              </g>
-            );
-          })}
-
-        {/* right axis labels for the overlay scale */}
-        {dualAxis &&
-          model.drawn.length > 0 &&
-          [0, 0.5, 1].map((f) => {
-            const v = model.maxOverlay * f;
-            return (
-              <text
-                key={f}
-                x={W - PAD.right + 8}
-                y={model.yRight(v) + 3.5}
-                textAnchor="start"
-                fill="var(--dim)"
-                fontSize="9"
-                fontFamily="var(--mono)"
-                letterSpacing="0.04em"
-                opacity="0.75"
-              >
-                {compact(Math.round(v))}
-              </text>
-            );
-          })}
-
-        {!dualAxis &&
+        {!bands &&
           model.points.map((p, i) =>
             p.seeded ? null : (
               <circle
@@ -289,19 +319,17 @@ export function HistoryChart({ history, range, overlays = [], dualAxis = false }
               y1={PAD.top}
               y2={H - PAD.bottom}
               stroke="var(--accent)"
-              strokeOpacity="0.4"
+              strokeOpacity="0.45"
               strokeDasharray="3 3"
             />
-            {!dualAxis && (
-              <circle
-                cx={active.px}
-                cy={active.py}
-                r="5.5"
-                fill="var(--panel)"
-                stroke="var(--accent)"
-                strokeWidth="2"
-              />
-            )}
+            <circle
+              cx={active.px}
+              cy={active.py}
+              r="5.5"
+              fill="var(--panel)"
+              stroke="var(--accent)"
+              strokeWidth="2"
+            />
           </g>
         )}
       </svg>
@@ -316,14 +344,20 @@ export function HistoryChart({ history, range, overlays = [], dualAxis = false }
         >
           {nf.format(active.total)} live
           <small>{clock(active.t, true)}</small>
-          {overlayAtHover.length > 0 && (
+          {bands && activeStack && (
             <span className="tip-list">
-              {overlayAtHover.map((s, i) => (
-                <span key={s.code}>
-                  <i style={{ background: OVERLAY_COLORS[i % OVERLAY_COLORS.length] }} />
-                  {s.code} {nf.format(s.v as number)}
+              {model.bands.map((b, i) => (
+                <span key={b.code}>
+                  <i style={{ background: b.color }} />
+                  {b.code} {nf.format(activeStack.vals[i] ?? 0)}
                 </span>
               ))}
+              {activeStack.rest > 0.5 && (
+                <span>
+                  <i style={{ background: OTHER_COLOR }} />
+                  rest {nf.format(activeStack.rest)}
+                </span>
+              )}
             </span>
           )}
         </div>

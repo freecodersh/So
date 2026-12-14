@@ -78,19 +78,31 @@ checks.push(["chart has measured line", chart.includes("url(#lineGrad)")]);
 checks.push(["chart has estimate line", chart.includes("stroke-dasharray")]);
 checks.push(["chart has axis labels", chart.includes("<text")]);
 
-// overlay mode: country lines plus a right-hand axis
+// stacked band mode: one area per country, plus the remainder band, on a zero axis
 const overlaySeries = data.countries.slice(0, 3).map((c, i) => ({
   code: c.code,
   points: data.history.map((h, j) => ({ t: h.t, v: Math.round(c.count * (0.9 + 0.05 * Math.sin(j + i))) })),
 }));
 const overlayChart = renderToStaticMarkup(
-  <HistoryChart history={data.history} range={24} overlays={overlaySeries} dualAxis />,
+  <HistoryChart history={data.history} range={24} overlays={overlaySeries} bands />,
 );
 checks.push([
-  "overlay draws country lines",
-  (overlayChart.match(/stroke="#[0-9a-f]{6}"/gi) ?? []).length >= 3,
+  "bands draw one area per country",
+  (overlayChart.match(/data-band="(?!__rest)[A-Z]{2}"/g) ?? []).length === 3,
 ]);
-checks.push(["overlay right axis", /x="8[5-9]\d"/.test(overlayChart)]);
+checks.push(["bands fill with country colours", /fill="#6fe3ff"/.test(overlayChart)]);
+checks.push(["bands close their area", (overlayChart.match(/ Z"/g) ?? []).length >= 3]);
+checks.push(["bands keep the total line on top", overlayChart.includes('class="total-line"')]);
+checks.push(["bands do not add a second axis", !overlayChart.includes('x="892"')]);
+
+// zero baseline only when bands are on
+const axisTicks = (markup: string) =>
+  [...markup.matchAll(/text-anchor="end"[^>]*>([^<]+)</g)].map((m) => m[1].trim());
+checks.push(["bands start the y axis at zero", axisTicks(overlayChart)[0].startsWith("0")]);
+checks.push([
+  "plain line keeps a zoomed axis",
+  !axisTicks(chart)[0].startsWith("0") || axisTicks(chart)[0] !== axisTicks(overlayChart)[0],
+]);
 
 const board = renderToStaticMarkup(
   <Leaderboard countries={data.countries} countryCount={data.mix.countries} />,

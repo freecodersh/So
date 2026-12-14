@@ -289,7 +289,7 @@ export default function App() {
                 className="btn"
                 onClick={() => setOverlayOn((v) => !v)}
                 aria-pressed={overlayOn}
-                title="Overlay per-country lines"
+                title="Stack the top countries as area bands"
               >
                 <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
                   <path d="M2 11.5 6 7l3 2.5L14 4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
@@ -301,7 +301,11 @@ export default function App() {
                 <span>
                   <i /> total
                 </span>
-                {overlayOn && <span>right axis · per country</span>}
+                {overlayOn && (
+                  <span>
+                    <i style={{ background: "#7c8ea6" }} /> stacked by country · axis from zero
+                  </span>
+                )}
               </div>
               <div className="range-tabs" style={{ marginLeft: 8 }}>
                 {RANGES.map((r) => (
@@ -317,21 +321,21 @@ export default function App() {
             </div>
             {overlayOn && (
               <div className="overlay-chips">
-                {(data?.countries ?? []).slice(0, 8).map((c, i) => {
-                  const on = overlays.some((s) => s.code === c.code) || picked.includes(c.code);
-                  const color = picked.length
-                    ? OVERLAY_COLORS[Math.max(0, picked.indexOf(c.code)) % OVERLAY_COLORS.length]
-                    : OVERLAY_COLORS[i % OVERLAY_COLORS.length];
+                {(data?.countries ?? []).slice(0, 8).map((c) => {
+                  // Colour by position in the loaded series so chips match the bands.
+                  const order = overlays.findIndex((s) => s.code === c.code);
+                  const on = order >= 0 || picked.includes(c.code);
+                  const color = order >= 0 ? OVERLAY_COLORS[order % OVERLAY_COLORS.length] : undefined;
                   return (
                     <button
                       key={c.code}
                       className="chip"
                       aria-pressed={on}
                       onClick={() => toggleCountry(c.code)}
-                      style={{ color: on ? color : undefined }}
+                      style={{ color: color ?? undefined }}
                       title={`${countryName(c.code)} — ${nf.format(c.count)} live`}
                     >
-                      <i style={{ background: on ? color : "var(--dim)" }} />
+                      <i style={{ background: color ?? "var(--dim)" }} />
                       {c.code}
                       <small>{compact(c.count)}</small>
                     </button>
@@ -343,7 +347,7 @@ export default function App() {
               history={data?.history ?? []}
               range={range}
               overlays={overlays}
-              dualAxis={overlayOn}
+              bands={overlayOn}
             />
           </section>
 
