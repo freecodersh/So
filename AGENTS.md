@@ -10,7 +10,11 @@ dashboard (history chart, spinning globe, country leaderboard, mix donut).
 - `server/db.ts` — SQLite (`data/live.db`, WAL). Tables: `snapshots`, `country_counts`.
 - `scripts/dev.ts` — starts API on `API_PORT` (8787) and Vite on `PORT` (3000); Vite proxies `/api`.
 - `scripts/render-check.tsx` — `react-dom/server` smoke check of the real components, no browser needed.
+- `worker/src/index.ts` — Cloudflare Worker: hourly cron sample, `/api/overview`, `/api/health`, serves `dist/`.
+- `worker/schema.sql` — D1 schema (one row per clock hour; `bucket` is UNIQUE).
+- `wrangler.jsonc` — D1 binding `DB`, assets binding `ASSETS`, cron `0 * * * *`.
 - `src/` — React 19 dashboard. `src/data/countries.ts` holds ISO2 → name/lat/lon.
+- `src/components/Starfield.tsx` — fixed canvas: parallax stars, twinkle, shooting stars.
 
 ## Decisions worth remembering
 
@@ -28,4 +32,9 @@ dashboard (history chart, spinning globe, country leaderboard, mix donut).
 ## Scripts
 
 `bun run dev` (API + Vite), `bun run build`, `bun run typecheck` (tsc -b),
-`bun run check` (typecheck + render smoke), `bun run api` (API alone).
+`bun run check` (typecheck + render smoke), `bun run api` (API alone),
+`bun run db:local` + `bun run worker:dev` (Worker against local D1),
+`bun run deploy` (build + `wrangler deploy`).
+
+Worker types come from `@cloudflare/workers-types`; `wrangler.jsonc` needs a real
+`database_id` from `wrangler d1 create freebuff-live` before deploying.
