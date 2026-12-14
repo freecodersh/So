@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  getCountry,
   getOverview,
   getStack,
   refreshNow,
+  type CountryDetail,
   type Overview,
   type Range,
   type StackSeries,
@@ -16,6 +18,7 @@ import { SpaceBackdrop } from "./components/SpaceBackdrop";
 import { Pulse } from "./components/Pulse";
 import { CadenceStrip } from "./components/CadenceStrip";
 import { ControlDeck } from "./components/ControlDeck";
+import { AustraliaPanel } from "./components/AustraliaPanel";
 import { useTheme } from "./lib/theme";
 import { usePrefs } from "./lib/prefs";
 import { countryName, flagEmoji } from "./data/countries";
@@ -49,6 +52,7 @@ export default function App() {
   const [overlayOn, setOverlayOn] = useState(false);
   const [stack, setStack] = useState<StackSeries | null>(null);
   const [focus, setFocus] = useState<string | null>(null);
+  const [au, setAu] = useState<CountryDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -91,6 +95,21 @@ export default function App() {
     })();
     return () => controller.abort();
   }, [overlayOn, range]);
+
+  // Dedicated Australia station follows the same range tabs as the main chart and
+  // refreshes whenever the overview does (60s poll, refresh button, new range).
+  const fetchedAt = data?.fetchedAt ?? null;
+  useEffect(() => {
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        setAu(await getCountry("AU", range, controller.signal));
+      } catch (err) {
+        if ((err as Error).name !== "AbortError") setAu(null);
+      }
+    })();
+    return () => controller.abort();
+  }, [range, fetchedAt]);
 
   /** Share of the live total for a band at the latest sample. */
   const shareOf = (code: string) => {
@@ -431,6 +450,8 @@ export default function App() {
 
           <MixDonut countries={data?.countries ?? []} countryCount={data?.mix.countries ?? 0} />
         </div>
+
+        <AustraliaPanel detail={au} range={range} />
 
         <Leaderboard countries={data?.countries ?? []} countryCount={data?.mix.countries ?? 0} />
 

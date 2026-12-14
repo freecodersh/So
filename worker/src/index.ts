@@ -286,6 +286,101 @@ async function seriesFor(
   };
 }
 
+/**
+ * Everything the dedicated country card needs: live count, share and rank, the
+ * change since the previous sample, window stats and a bucketed series aligned
+ * with the overview history (so both charts share an x axis).
+ */
+async function countryDetail(env: Env, code: string | null, range: string | null) {
+  await ensureSchema(env);
+  const want = (code ?? "AU").trim().toUpperCase().slice(0, 3) || "AU";
+  const wantsAll = range === "all";
+  const hours = wantsAll ? null : Math.max(3, Number(range) || 24);
+
+  const firstRow = await env.DB.prepare("SELECT taken_at AS t FROM snapshots ORDER BY bucket ASC LIMIT 1").first<{ t: number }>();
+  const spanMs = hours === null ? Math.max(Date.now() - (firstRow?.t ?? Date.now()), 6 * HOUR) : hours * HOUR;
+  const bucketMs = bucketFor(spanMs);
+  const since = hours === null ? 0 : Date.now() - hours * HOUR;
+
+  const rows = await env.DB.prepare(
+    `SELECT taken_at AS t, total, countries_json AS json FROM snapshots
+     WHERE countries_json IS NOT NULL AND taken_at >= ?
+     ORDER BY taken_at ASC LIMIT 4000`,
+  )
+    .bind(since)
+    .all<{ t: number; total: number; json: string }>();
+
+  const parsed = (rows.results ?? []).map((row) => ({
+    t: row.t,
+    total: row.total,
+    map: parseCountries(row.json),
+  }));
+
+  const latest = parsed.at(-1) ?? null;
+  const latestMap = latest?.map ?? {};
+  const ranked = Object.entries(latestMap).sort((a, b) => b[1] - a[1]);
+  const rank = ranked.findIndex(([c]) => c === want) + 1;
+  const live = latestMap[want] ?? 0;
+  const countryCount = ranked.length;
+  const sum = ranked.reduce((acc, [, v]) => acc + v, 0) || 1;
+
+  // Previous sample that actually mentions the country, for a like-for-like delta.
+  let previous: number | null = null;
+  for (let i = parsed.length - 2; i >= 0; i -= 1) {
+    if (want in parsed[i].map) {
+      previous = parsed[i].map[want];
+      break;
+    }
+  }
+
+  // Bucketed series: average the country (and the world total) per bucket.
+  const buckets = new Map<number, { v: number[]; total: number[] }>();
+  for (const row of parsed) {
+    if (!(want in row.map)) continue;
+    const key = Math.floor(row.t / bucketMs) * bucketMs;
+    const bucket = buckets.get(key) ?? { v: [], total: [] };
+    bucket.v.push(row.map[want]);
+    bucket.total.push(row.total);
+    buckets.set(key, bucket);
+  }
+  const avg = (arr: number[]) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0);
+  const points = [...buckets.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([t, b]) => ({
+      t,
+      v: Math.round(avg(b.v)),
+      total: Math.round(avg(b.total)),
+    }));
+
+  const values = points.map((p) => p.v);
+  const peakPoint = points.reduce<{ t: number; v: number } | null>(
+    (best, p) => (!best || p.v > best.v ? { t: p.t, v: p.v } : best),
+    null,
+  );
+
+  return {
+    code: want,
+    rangeHours: hours,
+    bucketMs,
+    live,
+    share: (live / sum) * 100,
+    rank: rank > 0 ? rank : null,
+    countryCount,
+    previous,
+    delta: previous === null ? null : live - previous,
+    total: latest?.total ?? 0,
+    updatedAt: latest?.t ?? null,
+    stats: {
+      samples: values.length,
+      low: values.length ? Math.min(...values) : null,
+      high: values.length ? Math.max(...values) : null,
+      avg: values.length ? Math.round(avg(values)) : null,
+      peak: peakPoint,
+    },
+    points,
+  };
+}
+
 async function overview(env: Env, range: string | null) {
   await ensureSchema(env);
   const wantsAll = range === "all";
@@ -517,6 +612,11 @@ export default {
           Math.min(30, Math.max(1, Number(url.searchParams.get("top")) || 20)),
         ),
       );
+    }
+
+    // Dedicated per-country card (Australia station).
+    if (url.pathname === "/api/country") {
+      return json(await countryDetail(env, url.searchParams.get("code"), url.searchParams.get("hours")));
     }
 
     // Full-history dump for the daily GitHub Actions backup (see .github/workflows).

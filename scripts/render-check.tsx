@@ -10,7 +10,8 @@ import { MixDonut } from "../src/components/MixDonut";
 import { Sparkline } from "../src/components/Sparkline";
 import { Pulse } from "../src/components/Pulse";
 import { CadenceStrip } from "../src/components/CadenceStrip";
-import type { Overview } from "../src/lib/api";
+import { AustraliaPanel } from "../src/components/AustraliaPanel";
+import type { CountryDetail, Overview } from "../src/lib/api";
 import { compact } from "../src/lib/format";
 
 /** Uses the running API when available, otherwise a fixture, so the check never needs a server. */
@@ -123,6 +124,38 @@ const focused = renderToStaticMarkup(
 );
 checks.push(["pinned band shows a percentage", /\d+\.\d%/.test(focused)]);
 checks.push(["pinned band labels the band itself", focused.includes("band-label") && focused.includes(topCodes[0])]);
+
+// Australia station panel
+const auDetail: CountryDetail = {
+  code: "AU",
+  rangeHours: 24,
+  bucketMs: 300_000,
+  live: 97,
+  share: 1.54,
+  rank: 13,
+  countryCount: 147,
+  previous: 99,
+  delta: -2,
+  total: data.total,
+  updatedAt: data.latestSampleAt,
+  stats: { samples: 12, low: 97, high: 161, avg: 131, peak: { t: data.history[0]?.t ?? 0, v: 161 } },
+  points: data.history.slice(-12).map((h, i) => ({
+    t: h.t,
+    v: 100 + Math.round(20 * Math.sin(i)),
+    total: h.total,
+  })),
+};
+const au = renderToStaticMarkup(<AustraliaPanel detail={auDetail} range={24} />);
+checks.push(["australia panel shows the live count", au.includes(">97<")]);
+checks.push(["australia panel shows rank and share", au.includes("#13") && au.includes("1.54%")]);
+checks.push(["australia panel draws its chart", au.includes("url(#auFill)") && au.includes("<path")]);
+checks.push(["australia panel has a share meter", au.includes('class="au-meter"')]);
+const auEmpty = renderToStaticMarkup(<AustraliaPanel detail={null} range={24} />);
+checks.push(["australia panel handles no data", auEmpty.includes("Listening for Australian samples")]);
+const auNoPoints = renderToStaticMarkup(
+  <AustraliaPanel detail={{ ...auDetail, points: [], stats: { ...auDetail.stats, samples: 0 } }} range={24} />,
+);
+checks.push(["australia panel handles an empty window", auNoPoints.includes("No Australian samples")]);
 
 const board = renderToStaticMarkup(
   <Leaderboard countries={data.countries} countryCount={data.mix.countries} />,

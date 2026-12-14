@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join, normalize } from "node:path";
 import {
+  countryDetail,
   countrySeries,
   firstSampleAt,
   history,
@@ -167,6 +168,17 @@ Bun.serve({
       } catch (err) {
         console.error("[api] overview failed", err);
         return json({ error: "overview failed" }, 500);
+      }
+    }
+
+    if (pathname === "/api/country") {
+      const raw = url.searchParams.get("hours");
+      const hours = raw === "all" ? null : Math.max(3, Number(raw) || 24);
+      try {
+        return json(countryDetail(url.searchParams.get("code"), hours));
+      } catch (err) {
+        console.error("[api] country failed", err);
+        return json({ error: "country failed" }, 500);
       }
     }
 

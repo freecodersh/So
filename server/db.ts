@@ -387,3 +387,109 @@ export function seriesFor(
     })),
   };
 }
+
+export type CountryDetail = {
+  code: string;
+  rangeHours: number | null;
+  bucketMs: number;
+  live: number;
+  share: number;
+  rank: number | null;
+  countryCount: number;
+  previous: number | null;
+  delta: number | null;
+  total: number;
+  updatedAt: number | null;
+  stats: {
+    samples: number;
+    low: number | null;
+    high: number | null;
+    avg: number | null;
+    peak: { t: number; v: number } | null;
+  };
+  points: { t: number; v: number; total: number }[];
+};
+
+/** Dedicated per-country card data (Australia station), mirroring the Worker. */
+export function countryDetail(code: string | null, hours: number | null): CountryDetail {
+  const want = (code ?? "AU").trim().toUpperCase().slice(0, 3) || "AU";
+  const now = Date.now();
+  const since = hours === null ? 0 : now - hours * 3_600_000;
+  const span = hours === null ? now - (firstSampleAt() ?? now) : hours * 3_600_000;
+  const bucketMs =
+    span <= 2 * 24 * 3_600_000 ? 5 * 60_000 : span <= 14 * 24 * 3_600_000 ? 3_600_000 : 21_600_000;
+
+  const rows = db
+    .query(
+      `SELECT taken_at AS t, total, countries_json AS json FROM snapshots
+       WHERE countries_json IS NOT NULL AND taken_at >= ?
+       ORDER BY taken_at ASC LIMIT 4000`,
+    )
+    .all(since) as { t: number; total: number; json: string }[];
+
+  const parsed = rows.map((row) => {
+    let map: Record<string, number> = {};
+    try {
+      map = JSON.parse(row.json) as Record<string, number>;
+    } catch {
+      map = {};
+    }
+    return { t: row.t, total: row.total, map };
+  });
+
+  const latest = parsed.at(-1) ?? null;
+  const latestMap = latest?.map ?? {};
+  const ranked = Object.entries(latestMap).sort((a, b) => b[1] - a[1]);
+  const rank = ranked.findIndex(([c]) => c === want) + 1;
+  const live = latestMap[want] ?? 0;
+  const sum = ranked.reduce((acc, [, v]) => acc + v, 0) || 1;
+
+  let previous: number | null = null;
+  for (let i = parsed.length - 2; i >= 0; i -= 1) {
+    if (want in parsed[i].map) {
+      previous = parsed[i].map[want];
+      break;
+    }
+  }
+
+  const buckets = new Map<number, { v: number[]; total: number[] }>();
+  for (const row of parsed) {
+    if (!(want in row.map)) continue;
+    const key = Math.floor(row.t / bucketMs) * bucketMs;
+    const bucket = buckets.get(key) ?? { v: [], total: [] };
+    bucket.v.push(row.map[want]);
+    bucket.total.push(row.total);
+    buckets.set(key, bucket);
+  }
+  const avg = (arr: number[]) => (arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0);
+  const points = [...buckets.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([t, b]) => ({ t, v: Math.round(avg(b.v)), total: Math.round(avg(b.total)) }));
+  const values = points.map((p) => p.v);
+  const peakPoint = points.reduce<{ t: number; v: number } | null>(
+    (best, p) => (!best || p.v > best.v ? { t: p.t, v: p.v } : best),
+    null,
+  );
+
+  return {
+    code: want,
+    rangeHours: hours,
+    bucketMs,
+    live,
+    share: (live / sum) * 100,
+    rank: rank > 0 ? rank : null,
+    countryCount: ranked.length,
+    previous,
+    delta: previous === null ? null : live - previous,
+    total: latest?.total ?? 0,
+    updatedAt: latest?.t ?? null,
+    stats: {
+      samples: values.length,
+      low: values.length ? Math.min(...values) : null,
+      high: values.length ? Math.max(...values) : null,
+      avg: values.length ? Math.round(avg(values)) : null,
+      peak: peakPoint,
+    },
+    points,
+  };
+}

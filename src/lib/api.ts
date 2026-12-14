@@ -75,3 +75,37 @@ export async function getSeries(
   if (!res.ok) throw new Error(`series ${res.status}`);
   return (await res.json()) as { rangeHours: number | null; bucketMs: number; series: CountrySeries[] };
 }
+
+/** Dedicated per-country card data (Australia station). */
+export type CountryDetail = {
+  code: string;
+  rangeHours: number | null;
+  bucketMs: number;
+  live: number;
+  share: number;
+  rank: number | null;
+  countryCount: number;
+  previous: number | null;
+  delta: number | null;
+  total: number;
+  updatedAt: number | null;
+  stats: {
+    samples: number;
+    low: number | null;
+    high: number | null;
+    avg: number | null;
+    peak: { t: number; v: number } | null;
+  };
+  points: { t: number; v: number; total: number }[];
+};
+
+export async function getCountry(
+  code: string,
+  range: Range,
+  signal?: AbortSignal,
+): Promise<CountryDetail> {
+  const q = new URLSearchParams({ code, hours: range === "all" ? "all" : String(range) });
+  const res = await fetch(`/api/country?${q}`, { signal, headers: { accept: "application/json" } });
+  if (!res.ok) throw new Error(`country ${res.status}`);
+  return (await res.json()) as CountryDetail;
+}
