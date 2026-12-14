@@ -1,10 +1,18 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { getOverview, refreshNow, type Overview, type Range } from "./lib/api";
-import { HistoryChart } from "./components/HistoryChart";
+import {
+  getOverview,
+  getSeries,
+  refreshNow,
+  type CountrySeries,
+  type Overview,
+  type Range,
+} from "./lib/api";
+import { HistoryChart, OVERLAY_COLORS } from "./components/HistoryChart";
 import { Globe } from "./components/Globe";
 import { Leaderboard } from "./components/Leaderboard";
 import { MixDonut } from "./components/MixDonut";
 import { Starfield } from "./components/Starfield";
+import { SpaceBackdrop } from "./components/SpaceBackdrop";
 import { Pulse } from "./components/Pulse";
 import { CadenceStrip } from "./components/CadenceStrip";
 import { ControlDeck } from "./components/ControlDeck";
@@ -37,6 +45,9 @@ export default function App() {
   const { theme, toggle } = useTheme();
   const { prefs, update } = usePrefs();
   const [data, setData] = useState<Overview | null>(null);
+  const [overlayOn, setOverlayOn] = useState(false);
+  const [overlays, setOverlays] = useState<CountrySeries[]>([]);
+  const [picked, setPicked] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -62,6 +73,39 @@ export default function App() {
       clearInterval(timer);
     };
   }, [load]);
+
+  // Overlay series follow the selected range; the worker chooses the top countries.
+  useEffect(() => {
+    if (!overlayOn) {
+      setOverlays([]);
+      return;
+    }
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const res = await getSeries(range, picked.length ? picked : undefined, controller.signal);
+        setOverlays(res.series);
+      } catch (err) {
+        if ((err as Error).name !== "AbortError") setOverlays([]);
+      }
+    })();
+    return () => controller.abort();
+  }, [overlayOn, range, picked]);
+
+  /**
+   * Toggle a country on the overlay. Until the user picks explicitly, the visible
+   * set is whatever the worker chose (top countries), so removing one starts from
+   * that set rather than selecting only it.
+   */
+  const toggleCountry = (code: string) => {
+    setPicked((prev) => {
+      const current = prev.length ? prev : overlays.map((s) => s.code);
+      if (current.includes(code)) return current.filter((c) => c !== code);
+      if (current.length >= 6) return current;
+      return [...current, code];
+    });
+    setOverlayOn(true);
+  };
 
   const onRefresh = async () => {
     setBusy(true);
@@ -92,6 +136,7 @@ export default function App() {
 
   return (
     <>
+      <SpaceBackdrop />
       <Starfield />
       <div className="shell">
         <header className="topbar">
@@ -240,10 +285,23 @@ export default function App() {
           <section className="card fade" style={{ animationDelay: "80ms" }}>
             <div className="card-head">
               <span className="label">Signal over time</span>
+              <button
+                className="btn"
+                onClick={() => setOverlayOn((v) => !v)}
+                aria-pressed={overlayOn}
+                title="Overlay per-country lines"
+              >
+                <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M2 11.5 6 7l3 2.5L14 4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+                  <path d="M2 14h12" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" opacity="0.5" />
+                </svg>
+                {overlayOn ? "countries on" : "countries"}
+              </button>
               <div className="legend">
                 <span>
-                  <i /> measured
+                  <i /> total
                 </span>
+                {overlayOn && <span>right axis · per country</span>}
               </div>
               <div className="range-tabs" style={{ marginLeft: 8 }}>
                 {RANGES.map((r) => (
@@ -257,7 +315,36 @@ export default function App() {
                 ))}
               </div>
             </div>
-            <HistoryChart history={data?.history ?? []} range={range} />
+            {overlayOn && (
+              <div className="overlay-chips">
+                {(data?.countries ?? []).slice(0, 8).map((c, i) => {
+                  const on = overlays.some((s) => s.code === c.code) || picked.includes(c.code);
+                  const color = picked.length
+                    ? OVERLAY_COLORS[Math.max(0, picked.indexOf(c.code)) % OVERLAY_COLORS.length]
+                    : OVERLAY_COLORS[i % OVERLAY_COLORS.length];
+                  return (
+                    <button
+                      key={c.code}
+                      className="chip"
+                      aria-pressed={on}
+                      onClick={() => toggleCountry(c.code)}
+                      style={{ color: on ? color : undefined }}
+                      title={`${countryName(c.code)} — ${nf.format(c.count)} live`}
+                    >
+                      <i style={{ background: on ? color : "var(--dim)" }} />
+                      {c.code}
+                      <small>{compact(c.count)}</small>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            <HistoryChart
+              history={data?.history ?? []}
+              range={range}
+              overlays={overlays}
+              dualAxis={overlayOn}
+            />
           </section>
 
           <section className="card globe-card fade" style={{ animationDelay: "100ms" }}>

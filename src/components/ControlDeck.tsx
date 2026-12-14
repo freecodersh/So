@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ACCENTS, type Accent, type Prefs, type Stars } from "../lib/prefs";
+import { BACKDROPS, setBackdrop, type Backdrop } from "./SpaceBackdrop";
 
 type Props = {
   prefs: Prefs;
@@ -15,6 +16,9 @@ const STAR_OPTIONS: { id: Stars; label: string }[] = [
 /** Customisation popover: accent palette, star density and motion. */
 export function ControlDeck({ prefs, onChange }: Props) {
   const [open, setOpen] = useState(false);
+  const [backdrop, pick] = useState<Backdrop>(
+    () => (document.documentElement.dataset.backdrop as Backdrop) || "cliffs",
+  );
   const wrap = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -80,6 +84,25 @@ export function ControlDeck({ prefs, onChange }: Props) {
                   onClick={() => onChange("stars", o.id)}
                 >
                   {o.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="deck-row">
+            <h4>Deep field</h4>
+            <div className="seg">
+              {BACKDROPS.map((b) => (
+                <button
+                  key={b.id}
+                  aria-pressed={backdrop === b.id}
+                  title={b.title ? `${b.title} · ${b.credit}` : "No backdrop"}
+                  onClick={() => {
+                    pick(b.id);
+                    setBackdrop(b.id);
+                  }}
+                >
+                  {b.label}
                 </button>
               ))}
             </div>

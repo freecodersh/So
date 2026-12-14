@@ -78,6 +78,20 @@ checks.push(["chart has measured line", chart.includes("url(#lineGrad)")]);
 checks.push(["chart has estimate line", chart.includes("stroke-dasharray")]);
 checks.push(["chart has axis labels", chart.includes("<text")]);
 
+// overlay mode: country lines plus a right-hand axis
+const overlaySeries = data.countries.slice(0, 3).map((c, i) => ({
+  code: c.code,
+  points: data.history.map((h, j) => ({ t: h.t, v: Math.round(c.count * (0.9 + 0.05 * Math.sin(j + i))) })),
+}));
+const overlayChart = renderToStaticMarkup(
+  <HistoryChart history={data.history} range={24} overlays={overlaySeries} dualAxis />,
+);
+checks.push([
+  "overlay draws country lines",
+  (overlayChart.match(/stroke="#[0-9a-f]{6}"/gi) ?? []).length >= 3,
+]);
+checks.push(["overlay right axis", /x="8[5-9]\d"/.test(overlayChart)]);
+
 const board = renderToStaticMarkup(
   <Leaderboard countries={data.countries} countryCount={data.mix.countries} />,
 );

@@ -37,3 +37,18 @@ export async function getOverview(range: Range, signal?: AbortSignal): Promise<O
 export async function refreshNow(): Promise<void> {
   await fetch("/api/refresh", { method: "POST" });
 }
+
+export type CountrySeries = { code: string; points: { t: number; v: number }[] };
+
+/** Per-country time series for chart overlays. Aligned to the same buckets as history. */
+export async function getSeries(
+  range: Range,
+  codes?: string[],
+  signal?: AbortSignal,
+): Promise<{ rangeHours: number | null; bucketMs: number; series: CountrySeries[] }> {
+  const q = new URLSearchParams({ hours: range === "all" ? "all" : String(range) });
+  if (codes && codes.length) q.set("codes", codes.join(","));
+  const res = await fetch(`/api/series?${q}`, { signal, headers: { accept: "application/json" } });
+  if (!res.ok) throw new Error(`series ${res.status}`);
+  return (await res.json()) as { rangeHours: number | null; bucketMs: number; series: CountrySeries[] };
+}

@@ -8,6 +8,7 @@ import {
   purgeSeeded,
   recentSnapshots,
   seededCount,
+  seriesFor,
   totalSamples,
   windowStats,
 } from "./db";
@@ -166,6 +167,22 @@ Bun.serve({
       } catch (err) {
         console.error("[api] overview failed", err);
         return json({ error: "overview failed" }, 500);
+      }
+    }
+
+    if (pathname === "/api/series") {
+      const raw = url.searchParams.get("hours");
+      const hours = raw === "all" ? null : Math.max(3, Number(raw) || 24);
+      const codes = (url.searchParams.get("codes") ?? "")
+        .split(",")
+        .map((c) => c.trim().toUpperCase())
+        .filter(Boolean)
+        .slice(0, 8);
+      try {
+        return json(seriesFor(codes.length ? codes : null, hours));
+      } catch (err) {
+        console.error("[api] series failed", err);
+        return json({ error: "series failed" }, 500);
       }
     }
 

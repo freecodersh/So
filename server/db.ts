@@ -226,3 +226,83 @@ export function firstSampleAt(): number | null {
   const row = db.query("SELECT MIN(taken_at) AS t FROM snapshots").get() as { t: number | null };
   return row.t;
 }
+
+export type CountrySeries = { code: string; points: { t: number; v: number }[] };
+
+/**
+ * Time-aligned per-country counts for chart overlays. Same bucket logic as the
+ * total line so both series share one x axis.
+ */
+export function seriesFor(codes: string[] | null, hours: number | null): {
+  rangeHours: number | null;
+  bucketMs: number;
+  series: CountrySeries[];
+} {
+  const now = Date.now();
+  const since = hours === null ? 0 : now - hours * 3_600_000;
+  const span = hours === null ? now - (firstSampleAt() ?? now) : hours * 3_600_000;
+  const bucketMs =
+    span <= 2 * 24 * 3_600_000 ? 5 * 60_000 : span <= 14 * 24 * 3_600_000 ? 3_600_000 : 21_600_000;
+
+  const rows = db
+    .query(
+      `SELECT taken_at AS t, countries_json AS json FROM snapshots
+       WHERE countries_json IS NOT NULL AND taken_at >= ?
+       ORDER BY taken_at ASC LIMIT 4000`,
+    )
+    .all(since) as { t: number; json: string }[];
+
+  let chosen = codes ?? [];
+  if (chosen.length === 0) {
+    const last = rows.at(-1);
+    let map: Record<string, number> = {};
+    if (last) {
+      try {
+        map = JSON.parse(last.json) as Record<string, number>;
+      } catch {
+        map = {};
+      }
+    }
+    chosen = Object.entries(map)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5)
+      .map(([code]) => code);
+  }
+
+  const buckets = new Map<number, Map<string, number[]>>();
+  for (const row of rows) {
+    const key = Math.floor(row.t / bucketMs) * bucketMs;
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = new Map();
+      buckets.set(key, bucket);
+    }
+    let map: Record<string, number>;
+    try {
+      map = JSON.parse(row.json) as Record<string, number>;
+    } catch {
+      continue;
+    }
+    for (const code of chosen) {
+      if (!(code in map)) continue;
+      const arr = bucket.get(code) ?? [];
+      arr.push(map[code]);
+      bucket.set(code, arr);
+    }
+  }
+
+  return {
+    rangeHours: hours,
+    bucketMs,
+    series: chosen.map((code) => ({
+      code,
+      points: [...buckets.entries()]
+        .sort((a, b) => a[0] - b[0])
+        .flatMap(([t, bucket]) => {
+          const values = bucket.get(code);
+          if (!values || values.length === 0) return [];
+          return [{ t, v: Math.round(values.reduce((a, b) => a + b, 0) / values.length) }];
+        }),
+    })),
+  };
+}

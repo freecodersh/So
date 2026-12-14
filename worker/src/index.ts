@@ -129,6 +129,79 @@ function parseCountries(json: string | null): CountryMap {
   }
 }
 
+const MAX_OVERLAY = 8;
+
+/**
+ * Time-aligned per-country counts for the overlay chart. Countries are picked by
+ * their latest count (or an explicit `codes` list) and averaged into the same
+ * buckets the total line uses, so both series line up on one x axis.
+ */
+async function seriesFor(env: Env, range: string | null, codes: string | null) {
+  await ensureSchema(env);
+  const wantsAll = range === "all";
+  const hours = wantsAll ? null : Math.max(3, Number(range) || 24);
+
+  const firstRow = await env.DB.prepare("SELECT taken_at AS t FROM snapshots ORDER BY bucket ASC LIMIT 1").first<{ t: number }>();
+  const spanMs = hours === null ? Math.max(Date.now() - (firstRow?.t ?? Date.now()), 6 * HOUR) : hours * HOUR;
+  const bucketMs = bucketFor(spanMs);
+  const since = hours === null ? 0 : Date.now() - hours * HOUR;
+
+  const rows = await env.DB.prepare(
+    `SELECT taken_at AS t, countries_json AS json FROM snapshots
+     WHERE countries_json IS NOT NULL AND taken_at >= ?
+     ORDER BY taken_at ASC LIMIT 4000`,
+  )
+    .bind(since)
+    .all<{ t: number; json: string }>();
+
+  const wanted = codes
+    ? codes.split(",").map((c) => c.trim().toUpperCase()).filter(Boolean).slice(0, MAX_OVERLAY)
+    : null;
+
+  // which countries to draw
+  let chosen = wanted ?? [];
+  if (chosen.length === 0) {
+    const last = (rows.results ?? []).at(-1);
+    const map = last ? parseCountries(last.json) : {};
+    chosen = Object.entries(map)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5)
+      .map(([code]) => code);
+  }
+
+  const buckets = new Map<number, Map<string, number[]>>();
+  for (const row of rows.results ?? []) {
+    const key = Math.floor(row.t / bucketMs) * bucketMs;
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = new Map();
+      buckets.set(key, bucket);
+    }
+    const map = parseCountries(row.json);
+    for (const code of chosen) {
+      if (!(code in map)) continue;
+      const arr = bucket.get(code) ?? [];
+      arr.push(map[code]);
+      bucket.set(code, arr);
+    }
+  }
+
+  return {
+    rangeHours: hours,
+    bucketMs,
+    series: chosen.map((code) => ({
+      code,
+      points: [...buckets.entries()]
+        .sort((a, b) => a[0] - b[0])
+        .flatMap(([t, bucket]) => {
+          const values = bucket.get(code);
+          if (!values || values.length === 0) return [];
+          return [{ t, v: Math.round(values.reduce((a, b) => a + b, 0) / values.length) }];
+        }),
+    })),
+  };
+}
+
 async function overview(env: Env, range: string | null) {
   await ensureSchema(env);
   const wantsAll = range === "all";
@@ -347,6 +420,11 @@ export default {
       const payload = await fetchUpstream(env.UPSTREAM ?? UPSTREAM);
       if (payload) await sample(env, payload);
       return json(await overview(env, url.searchParams.get("hours")));
+    }
+
+    // Per-country series for chart overlays: same buckets as /api/overview history.
+    if (url.pathname === "/api/series") {
+      return json(await seriesFor(env, url.searchParams.get("hours"), url.searchParams.get("codes")));
     }
 
     // Full-history dump for the daily GitHub Actions backup (see .github/workflows).

@@ -1,15 +1,25 @@
-import { useMemo, useRef, useState, type PointerEvent } from "react";
+import { useMemo, useState, type PointerEvent } from "react";
 import type { HistoryPoint, Range } from "../lib/api";
 import { clock, compact, nf, smoothPath } from "../lib/format";
 
 const W = 900;
 const H = 268;
-const PAD = { top: 16, right: 16, bottom: 26, left: 48 };
+const PAD = { top: 16, right: 46, bottom: 26, left: 48 };
 
-type Props = { history: HistoryPoint[]; range: Range };
+export type OverlaySeries = { code: string; points: { t: number; v: number }[] };
 
-export function HistoryChart({ history, range }: Props) {
-  const wrapRef = useRef<HTMLDivElement>(null);
+type Props = {
+  history: HistoryPoint[];
+  range: Range;
+  overlays?: OverlaySeries[];
+  /** Show the right-hand axis for overlays. */
+  dualAxis?: boolean;
+};
+
+/** Distinct line colours for country overlays, independent of the accent palette. */
+export const OVERLAY_COLORS = ["#6fe3ff", "#ffc46b", "#ff8ec4", "#5ef2b0", "#bda4ff", "#ff9270"];
+
+export function HistoryChart({ history, range, overlays = [], dualAxis = false }: Props) {
   const [hover, setHover] = useState<number | null>(null);
 
   const model = useMemo(() => {
@@ -43,8 +53,37 @@ export function HistoryChart({ history, range }: Props) {
 
     const area = `${smoothPath(points.map((p) => [p.px, p.py] as [number, number]))} L${points[points.length - 1].px},${H - PAD.bottom} L${points[0].px},${H - PAD.bottom} Z`;
 
-    return { points, yTicks, xTicks, seededPoints, realPoints, area, y, t0, t1, lo, hi };
-  }, [history]);
+    // Overlays share the x axis but get their own y scale (country counts are far
+    // smaller than the global total), so they stay legible without lying.
+    const maxOverlay = Math.max(
+      1,
+      ...overlays.flatMap((s) => s.points.map((p) => p.v)),
+    );
+    const yRight = (v: number) => PAD.top + (1 - v / (maxOverlay * 1.12)) * (H - PAD.top - PAD.bottom);
+    const drawn = overlays.map((s) => ({
+      code: s.code,
+      pts: s.points
+        .filter((p) => p.t >= t0 - 1 && p.t <= t1 + 1)
+        .map((p) => ({ t: p.t, v: p.v, px: x(p.t), py: yRight(p.v) })),
+    }));
+
+    return {
+      points,
+      yTicks,
+      xTicks,
+      seededPoints,
+      realPoints,
+      area,
+      y,
+      t0,
+      t1,
+      lo,
+      hi,
+      maxOverlay,
+      yRight,
+      drawn,
+    };
+  }, [history, overlays]);
 
   if (!model) {
     return (
@@ -71,19 +110,37 @@ export function HistoryChart({ history, range }: Props) {
     setHover(best);
   };
 
+  // nearest overlay sample to the hovered time
+  const overlayAtHover = active
+    ? model.drawn
+        .map((s) => {
+          let best: { v: number } | null = null;
+          let dist = Infinity;
+          for (const p of s.pts) {
+            const d = Math.abs(p.t - active.t);
+            if (d < dist) {
+              dist = d;
+              best = p;
+            }
+          }
+          return { code: s.code, v: best?.v ?? null };
+        })
+        .filter((s) => s.v !== null)
+    : [];
+
   return (
-    <div className="chart-wrap" ref={wrapRef}>
+    <div className="chart-wrap">
       <svg
         viewBox={`0 0 ${W} ${H}`}
         role="img"
-        aria-label="Live builders over time"
+        aria-label="Live builders over time, with per-country overlays"
         onPointerMove={onMove}
         onPointerLeave={() => setHover(null)}
       >
         <defs>
           <linearGradient id="areaFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.32" />
-            <stop offset="70%" stopColor="var(--accent-2)" stopOpacity="0.07" />
+            <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.28" />
+            <stop offset="70%" stopColor="var(--accent-2)" stopOpacity="0.06" />
             <stop offset="100%" stopColor="var(--accent-2)" stopOpacity="0" />
           </linearGradient>
           <linearGradient id="lineGrad" x1="0" y1="0" x2="1" y2="0">
@@ -138,6 +195,7 @@ export function HistoryChart({ history, range }: Props) {
         ))}
 
         <path d={model.area} fill="url(#areaFill)" />
+
         {model.seededPoints.length > 1 && (
           <path
             d={smoothPath(model.seededPoints)}
@@ -149,6 +207,7 @@ export function HistoryChart({ history, range }: Props) {
             vectorEffect="non-scaling-stroke"
           />
         )}
+
         <path
           d={smoothPath(model.realPoints)}
           fill="none"
@@ -156,20 +215,71 @@ export function HistoryChart({ history, range }: Props) {
           strokeWidth="2.4"
           strokeLinecap="round"
           vectorEffect="non-scaling-stroke"
+          opacity={model.drawn.length ? 0.4 : 1}
         />
 
-        {model.points.map((p, i) =>
-          p.seeded ? null : (
-            <circle
-              key={p.t}
-              cx={p.px}
-              cy={p.py}
-              r="2.4"
-              fill="var(--accent)"
-              opacity={hover === null || hover === i ? 1 : 0.55}
-            />
-          ),
-        )}
+        {/* country overlays, right-hand scale */}
+        {dualAxis &&
+          model.drawn.map((s, i) => {
+            const color = OVERLAY_COLORS[i % OVERLAY_COLORS.length];
+            if (s.pts.length === 0) return null;
+            return (
+              <g key={s.code}>
+                <path
+                  d={smoothPath(s.pts.map((p) => [p.px, p.py] as [number, number]))}
+                  fill="none"
+                  stroke={color}
+                  strokeWidth="1.7"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  vectorEffect="non-scaling-stroke"
+                  opacity="0.92"
+                />
+                <circle
+                  cx={s.pts[s.pts.length - 1].px}
+                  cy={s.pts[s.pts.length - 1].py}
+                  r="2.6"
+                  fill={color}
+                />
+              </g>
+            );
+          })}
+
+        {/* right axis labels for the overlay scale */}
+        {dualAxis &&
+          model.drawn.length > 0 &&
+          [0, 0.5, 1].map((f) => {
+            const v = model.maxOverlay * f;
+            return (
+              <text
+                key={f}
+                x={W - PAD.right + 8}
+                y={model.yRight(v) + 3.5}
+                textAnchor="start"
+                fill="var(--dim)"
+                fontSize="9"
+                fontFamily="var(--mono)"
+                letterSpacing="0.04em"
+                opacity="0.75"
+              >
+                {compact(Math.round(v))}
+              </text>
+            );
+          })}
+
+        {!dualAxis &&
+          model.points.map((p, i) =>
+            p.seeded ? null : (
+              <circle
+                key={p.t}
+                cx={p.px}
+                cy={p.py}
+                r="2.4"
+                fill="var(--accent)"
+                opacity={hover === null || hover === i ? 1 : 0.55}
+              />
+            ),
+          )}
 
         {active && (
           <g>
@@ -178,17 +288,20 @@ export function HistoryChart({ history, range }: Props) {
               x2={active.px}
               y1={PAD.top}
               y2={H - PAD.bottom}
-              stroke="var(--accent)" strokeOpacity="0.45"
+              stroke="var(--accent)"
+              strokeOpacity="0.4"
               strokeDasharray="3 3"
             />
-            <circle
-              cx={active.px}
-              cy={active.py}
-              r="5.5"
-              fill="var(--panel)"
-              stroke="var(--accent)"
-              strokeWidth="2"
-            />
+            {!dualAxis && (
+              <circle
+                cx={active.px}
+                cy={active.py}
+                r="5.5"
+                fill="var(--panel)"
+                stroke="var(--accent)"
+                strokeWidth="2"
+              />
+            )}
           </g>
         )}
       </svg>
@@ -202,9 +315,17 @@ export function HistoryChart({ history, range }: Props) {
           }}
         >
           {nf.format(active.total)} live
-          <small>
-            {clock(active.t, true)} · {active.seeded ? "estimated" : "sampled"}
-          </small>
+          <small>{clock(active.t, true)}</small>
+          {overlayAtHover.length > 0 && (
+            <span className="tip-list">
+              {overlayAtHover.map((s, i) => (
+                <span key={s.code}>
+                  <i style={{ background: OVERLAY_COLORS[i % OVERLAY_COLORS.length] }} />
+                  {s.code} {nf.format(s.v as number)}
+                </span>
+              ))}
+            </span>
+          )}
         </div>
       )}
     </div>

@@ -32,6 +32,14 @@ dashboard (history chart, spinning globe, country leaderboard, mix donut).
 - The planet is a **dot lattice**, not a solid sphere: 1,500 Fibonacci points, faint
   graticule, orbit tick ring, glowing country nodes and great-circle traffic arcs from
   the busiest visible node. No white fill, no text underneath.
+- `SpaceBackdrop.tsx` layers real NASA/ESA imagery (`public/space/*.webp|jpg`, ~44–145 kB,
+  1800px wide, pre-darkened and blurred) under a heavy wash. Chosen from the deck
+  (off/cliffs/helix/jet/tidal), stored as `freebuff-backdrop`, credit shown bottom-right.
+  Sources: Webb Carina "Cosmic Cliffs", GALEX Helix Nebula, JPL black-hole jet and tidal
+  disruption artist concepts — public NASA imagery, attributed on screen.
+- `/api/series?hours=&codes=` returns per-country points in the SAME buckets as
+  `/api/overview` history, so the overlay shares one x axis. Country lines use a second
+  y scale (right-hand labels) because counts are far below the global total.
 - Extra visualisations: `Pulse.tsx` (270° load gauge with tick ring, floor/mean/ceiling
   readouts) and `CadenceStrip.tsx` (60-cell change histogram, accent for rises, red for
   drops). Both sit in the `.grid-trio` row with the donut.
