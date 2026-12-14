@@ -1,24 +1,34 @@
-type Props = { values: number[]; width?: number; height?: number; stroke?: string };
+type Props = { values: number[]; width?: number; height?: number };
 
-export function Sparkline({ values, width = 46, height = 20, stroke = "var(--lime)" }: Props) {
-  if (!values || values.length < 2) {
+/**
+ * Tiny trend line for a leaderboard row. One sample renders as a dot instead of
+ * nothing, because a fresh archive has only a handful of points.
+ */
+export function Sparkline({ values, width = 46, height = 20 }: Props) {
+  if (!values || values.length === 0) {
     return <svg className="lb-spark" width={width} height={height} aria-hidden="true" />;
   }
+
   const min = Math.min(...values);
   const max = Math.max(...values);
   const span = max - min || 1;
-  const stepX = width / (values.length - 1);
-  const pts = values.map((v, i) => {
-    const x = i * stepX;
-    const y = height - 2 - ((v - min) / span) * (height - 4);
-    return [x, y] as const;
-  });
-  const d = pts
-    .map(([x, y], i) => `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`)
-    .join(" ");
-  const last = pts[pts.length - 1];
   const rising = values[values.length - 1] >= values[0];
-  const color = rising ? stroke : "var(--rose)";
+  const color = rising ? "var(--good)" : "var(--bad)";
+  const yFor = (v: number) => height - 2 - ((v - min) / span) * (height - 4);
+
+  if (values.length === 1) {
+    return (
+      <svg className="lb-spark" width={width} height={height} viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
+        <circle cx={width - 2} cy={yFor(values[0])} r="1.7" fill={color} />
+      </svg>
+    );
+  }
+
+  const stepX = width / (values.length - 1);
+  const pts = values.map((v, i) => [i * stepX, yFor(v)] as const);
+  const d = pts.map(([x, y], i) => `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+  const last = pts[pts.length - 1];
+
   return (
     <svg
       className="lb-spark"

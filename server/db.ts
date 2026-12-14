@@ -151,50 +151,43 @@ export function latestCountries(snapshotId: number, previousId: number | null): 
 }
 
 /** Per-country series for the last N hours, keyed by ISO2 code. */
-export function countrySeries(codes: string[], hours: number): Record<string, number[]> {
+/**
+ * Recent per-country series for sparklines. Uses individual samples, then averages
+ * down to at most `maxPoints`, so a short archive still shows a shape.
+ */
+export function countrySeries(codes: string[], maxSamples: number, maxPoints = 48): Record<string, number[]> {
   const out: Record<string, number[]> = {};
   for (const c of codes) out[c] = [];
   if (codes.length === 0) return out;
 
-  const since = Date.now() - hours * 3_600_000;
   const rows = db
     .query(
-      `SELECT taken_at AS t, countries_json AS json FROM snapshots
-       WHERE countries_json IS NOT NULL AND taken_at >= ?
-       ORDER BY taken_at ASC`,
+      `SELECT countries_json AS json FROM snapshots
+       WHERE countries_json IS NOT NULL
+       ORDER BY taken_at DESC LIMIT ?`,
     )
-    .all(since) as { t: number; json: string }[];
+    .all(maxSamples) as { json: string }[];
 
-  // Bundle 5-minute samples into hourly points in memory.
-  const hourly = new Map<number, Map<string, number[]>>();
-  for (const row of rows) {
-    const key = Math.floor(row.t / 3_600_000);
-    let bucket = hourly.get(key);
-    if (!bucket) {
-      bucket = new Map();
-      hourly.set(key, bucket);
-    }
-    let parsed: Record<string, number> = {};
+  const samples: Record<string, number>[] = [];
+  for (const row of rows.reverse()) {
     try {
-      parsed = JSON.parse(row.json) as Record<string, number>;
+      const map = JSON.parse(row.json) as Record<string, number>;
+      if (Object.keys(map).length) samples.push(map);
     } catch {
-      continue;
-    }
-    for (const code of codes) {
-      if (!(code in parsed)) continue;
-      const arr = bucket.get(code) ?? [];
-      arr.push(parsed[code]);
-      bucket.set(code, arr);
+      /* skip malformed */
     }
   }
 
   for (const code of codes) {
-    out[code] = [...hourly.values()]
-      .map((bucket) => {
-        const values = bucket.get(code);
-        return values && values.length ? Math.round(values.reduce((a, b) => a + b, 0) / values.length) : null;
-      })
-      .filter((v): v is number => v !== null);
+    const series = samples.flatMap((map) => (code in map ? [map[code]] : []));
+    const step = Math.max(1, Math.ceil(series.length / maxPoints));
+    out[code] =
+      step === 1
+        ? series
+        : Array.from({ length: Math.ceil(series.length / step) }, (_, i) => {
+            const chunk = series.slice(i * step, (i + 1) * step);
+            return Math.round(chunk.reduce((a, b) => a + b, 0) / chunk.length);
+          });
   }
   return out;
 }

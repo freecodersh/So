@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { HistoryChart } from "../src/components/HistoryChart";
 import { Leaderboard } from "../src/components/Leaderboard";
 import { MixDonut } from "../src/components/MixDonut";
+import { Sparkline } from "../src/components/Sparkline";
 import type { Overview } from "../src/lib/api";
 
 /** Uses the running API when available, otherwise a fixture, so the check never needs a server. */
@@ -80,6 +81,17 @@ const board = renderToStaticMarkup(
 checks.push(["leaderboard rows", (board.match(/class="lb-row"/g) ?? []).length >= 5]);
 checks.push(["leaderboard names countries", /India|United States|Germany/.test(board)]);
 checks.push(["leaderboard has sparklines", board.includes("lb-spark")]);
+checks.push([
+  "sparklines use theme colours",
+  board.includes('stroke="var(--good)"') || board.includes('stroke="var(--bad)"'),
+]);
+checks.push(["no undefined colour vars", !/var\(--(lime|rose)\)/.test(board)]);
+checks.push(["sparkline draws a line", /d="M0\.0,/.test(board)]);
+
+const onePoint = renderToStaticMarkup(<Sparkline values={[1205]} />);
+checks.push(["single-sample spark shows a dot", onePoint.includes("<circle")]);
+const noPoints = renderToStaticMarkup(<Sparkline values={[]} />);
+checks.push(["empty spark renders nothing", !noPoints.includes("<path")]);
 
 const mix = renderToStaticMarkup(
   <MixDonut countries={data.countries} countryCount={data.mix.countries} />,

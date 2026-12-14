@@ -33,7 +33,9 @@ dashboard (history chart, spinning globe, country leaderboard, mix donut).
   1 index = ~576 writes/day (0.6% of the 100k free allowance) instead of ~135k.
   `country_counts` survives only as a legacy fallback for pre-JSON rows — every read
   path (`latestCountries`, `countrySeries`, `/api/export`) tries JSON first.
-- Sparklines are computed in JS from the last ~600 JSON samples, not a SQL join.
+- Sparklines use the last 288 individual samples, averaged down to 48 points — never
+  hourly buckets, which collapsed a young archive into one invisible point.
+- `Sparkline` strokes come from `--good`/`--bad`; a single sample renders as a dot.
 - **First run seeds 72h of _estimated_ backfill** (`snapshots.seeded = 1`, deterministic
   PRNG) so the chart has a shape on day one. The UI draws estimates as a dashed cyan
   line and the tooltip says "estimated". Real samples append over them. Seeding is

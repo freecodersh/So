@@ -192,38 +192,32 @@ async function overview(env: Env, range: string | null) {
 
   const top = countries.slice(0, TOP);
 
-  // Sparklines: recent samples read once, bundled into hourly points in JS.
+  // Sparklines: individual samples (not hourly averages), so a young archive still
+  // renders a line. Long histories are averaged down to at most SPARK_POINTS values.
   const recent = await env.DB.prepare(
     `SELECT taken_at AS t, countries_json AS json FROM snapshots
-     WHERE countries_json IS NOT NULL AND taken_at >= ?
-     ORDER BY taken_at DESC LIMIT 600`,
+     WHERE countries_json IS NOT NULL
+     ORDER BY taken_at DESC LIMIT ?`,
   )
-    .bind(Date.now() - 48 * HOUR)
+    .bind(SPARK_SAMPLES)
     .all<{ t: number; json: string }>();
 
-  const hourly = new Map<number, Map<string, number[]>>();
-  for (const row of (recent.results ?? []).slice().reverse()) {
-    const hourKey = Math.floor(row.t / HOUR);
-    let bucketMap = hourly.get(hourKey);
-    if (!bucketMap) {
-      bucketMap = new Map();
-      hourly.set(hourKey, bucketMap);
-    }
-    for (const [code, count] of Object.entries(parseCountries(row.json))) {
-      const arr = bucketMap.get(code) ?? [];
-      arr.push(count);
-      bucketMap.set(code, arr);
-    }
-  }
+  const samples = (recent.results ?? []).slice().reverse().flatMap((row) => {
+    const map = parseCountries(row.json);
+    return Object.keys(map).length ? [map] : [];
+  });
 
   const sparkMap: Record<string, number[]> = {};
   for (const c of top) {
-    sparkMap[c.code] = [...hourly.values()]
-      .map((bucketMap) => {
-        const values = bucketMap.get(c.code);
-        return values && values.length ? Math.round(values.reduce((a, b) => a + b, 0) / values.length) : null;
-      })
-      .filter((v): v is number => v !== null);
+    const series = samples.flatMap((map) => (c.code in map ? [map[c.code]] : []));
+    const step = Math.max(1, Math.ceil(series.length / SPARK_POINTS));
+    sparkMap[c.code] =
+      step === 1
+        ? series
+        : Array.from({ length: Math.ceil(series.length / step) }, (_, i) => {
+            const chunk = series.slice(i * step, (i + 1) * step);
+            return Math.round(chunk.reduce((a, b) => a + b, 0) / chunk.length);
+          });
   }
 
   return {
@@ -265,6 +259,9 @@ async function overview(env: Env, range: string | null) {
 }
 
 const CHUNK = 400;
+/** Sample count behind each leaderboard sparkline, and the most points drawn. */
+const SPARK_SAMPLES = 288;
+const SPARK_POINTS = 48;
 
 /** Everything ever stored, in compact form. Streams no data, just builds one JSON doc. */
 async function exportAll(env: Env): Promise<Response> {

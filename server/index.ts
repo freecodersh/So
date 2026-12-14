@@ -62,7 +62,7 @@ async function buildOverview(rangeHours: number | null): Promise<Overview> {
   const top = counts.slice(0, TOP);
   const spark = countrySeries(
     top.map((c) => c.countryCode),
-    48,
+    288,
   );
 
   const delta = prevReal ? total - prevReal.total : null;
