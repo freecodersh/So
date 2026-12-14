@@ -1,6 +1,6 @@
 # Freebuff Live Observatory
 
-A dark, orbital-themed dashboard of how many builders are live on
+A near-black tactical-console dashboard of how many builders are live on
 [Freebuff](https://freebuff.com/live) right now — sampled every **5 minutes**
 (total + full country breakdown) and kept forever. Light mode is one click away.
 
@@ -86,6 +86,17 @@ curl "http://127.0.0.1:8790/cdn-cgi/local/scheduled"   # fire the hourly job onc
 `archive/live.jsonl` + `archive/live.jsonl.gz` + `archive/meta.json`, and commits if
 anything changed. No secrets: the export endpoint is public data, so the repo keeps
 an independent copy of every sample even if Cloudflare is ever wiped.
+
+## Look and feel
+
+Dark by default: near-black deck, faint technical grid, hairline HUD frames with corner
+brackets, and a holographic dot-matrix planet instead of a solid ball. The **deck** button
+in the header switches accent palette (Nebula, Aurora, Ember, Violet), star density and
+motion; choices persist in `localStorage`. Light mode is a full variable override.
+
+Visualisations: live headline + delta, four telemetry tiles, signal chart with 24H/3D/7D/ALL,
+planet scan with traffic arcs, a 270° load gauge, a 60-cell sample cadence strip, country
+donut and the sortable leaderboard with sparklines.
 
 ## Layout
 

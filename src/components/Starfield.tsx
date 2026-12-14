@@ -7,12 +7,26 @@ type Star = {
   depth: number;
   phase: number;
   speed: number;
-  hue: string;
+  tint: number; // 0 accent, 1 white, 2 warm
 };
 
+/** Reads the live palette so stars recolour with the accent theme. */
+function palette() {
+  const styles = getComputedStyle(document.documentElement);
+  const raw = styles.getPropertyValue("--accent").trim();
+  const m = /^#?([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(raw);
+  const accent = m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : [111, 227, 255];
+  return {
+    accent,
+    tint: document.documentElement.dataset.theme === "light",
+  };
+}
+
+const DENSITY: Record<string, number> = { off: 0, calm: 1, dense: 2.1 };
+
 /**
- * Fixed starfield behind the page: three parallax depths, slow twinkle,
- * and the occasional shooting star. Pauses when the tab is hidden.
+ * Deep-field backdrop: layered parallax stars, slow twinkle and rare meteors.
+ * Density and palette follow the preference deck (data-stars / data-accent).
  */
 export function Starfield() {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -23,7 +37,6 @@ export function Starfield() {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     let w = 0;
     let h = 0;
     let dpr = 1;
@@ -31,9 +44,9 @@ export function Starfield() {
     let raf = 0;
     let last = 0;
     let shooting: { x: number; y: number; vx: number; vy: number; life: number } | null = null;
-    let nextShoot = 3000 + Math.random() * 6000;
+    let nextShoot = 4000 + Math.random() * 7000;
+    let pal = palette();
     const pointer = { x: 0, y: 0, tx: 0, ty: 0 };
-    const isLight = () => document.documentElement.dataset.theme === "light";
 
     const build = () => {
       dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -44,83 +57,85 @@ export function Starfield() {
       canvas.style.width = `${w}px`;
       canvas.style.height = `${h}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const count = Math.round(Math.min(320, (w * h) / 6500));
+
+      const scale = DENSITY[document.documentElement.dataset.stars ?? "calm"] ?? 1;
+      const count = Math.round(Math.min(420, (w * h) / 5200) * scale);
       stars = Array.from({ length: count }, () => {
         const depth = Math.random();
-        const tint = Math.random();
+        const roll = Math.random();
         return {
           x: Math.random() * w,
           y: Math.random() * h,
-          r: 0.35 + depth * 1.25,
+          r: 0.3 + depth * 1.15,
           depth,
           phase: Math.random() * Math.PI * 2,
-          speed: 0.0002 + Math.random() * 0.0012,
-          hue: tint > 0.82 ? "244,114,182" : tint > 0.56 ? "6,182,212" : "109,94,252",
+          speed: 0.00018 + Math.random() * 0.0011,
+          tint: roll > 0.86 ? 2 : roll > 0.62 ? 1 : 0,
         };
       });
     };
-
-    build();
 
     const draw = (time: number) => {
       const dt = last ? Math.min(64, time - last) : 16;
       last = time;
       ctx.clearRect(0, 0, w, h);
 
-      pointer.x += (pointer.tx - pointer.x) * 0.04;
-      pointer.y += (pointer.ty - pointer.y) * 0.04;
+      pointer.x += (pointer.tx - pointer.x) * 0.035;
+      pointer.y += (pointer.ty - pointer.y) * 0.035;
 
       for (const star of stars) {
-        const twinkle = reduced
-          ? 0.6
-          : 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(time * star.speed + star.phase));
-        const px = star.x + pointer.x * (8 + star.depth * 26);
-        const py = star.y + pointer.y * (6 + star.depth * 18);
+        const twinkle = 0.4 + 0.6 * (0.5 + 0.5 * Math.sin(time * star.speed + star.phase));
+        const px = star.x + pointer.x * (6 + star.depth * 22);
+        const py = star.y + pointer.y * (5 + star.depth * 15);
+        const rgb =
+          star.tint === 0 ? pal.accent : star.tint === 1 ? [235, 244, 255] : [255, 214, 168];
+        const alpha = (0.18 + star.depth * 0.62) * twinkle * (pal.tint ? 0.8 : 1);
+
         ctx.beginPath();
         ctx.arc(px, py, star.r, 0, Math.PI * 2);
-        const alpha = (0.3 + star.depth * 0.55) * twinkle * (isLight() ? 0.85 : 1);
-        ctx.fillStyle = `rgba(${star.hue},${alpha})`;
+        ctx.fillStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${alpha})`;
         ctx.fill();
-        if (star.r > 1.15) {
+
+        // bright stars get a soft halo
+        if (star.r > 1.05) {
           ctx.beginPath();
-          ctx.arc(px, py, star.r * 3.4, 0, Math.PI * 2);
-          ctx.fillStyle = `rgba(${star.hue},${(isLight() ? 0.06 : 0.08) * twinkle})`;
+          ctx.arc(px, py, star.r * 3.2, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${alpha * 0.12})`;
           ctx.fill();
         }
       }
 
-      if (!reduced) {
+      const motion = document.documentElement.dataset.motion !== "off";
+      if (motion) {
         nextShoot -= dt;
         if (!shooting && nextShoot <= 0) {
           shooting = {
-            x: w * (0.15 + Math.random() * 0.7),
-            y: h * (0.04 + Math.random() * 0.35),
-            vx: 0.42 + Math.random() * 0.25,
-            vy: 0.18 + Math.random() * 0.14,
+            x: w * (0.12 + Math.random() * 0.5),
+            y: h * (0.05 + Math.random() * 0.3),
+            vx: 0.5 + Math.random() * 0.3,
+            vy: 0.2 + Math.random() * 0.16,
             life: 1,
           };
-          nextShoot = 6000 + Math.random() * 12000;
+          nextShoot = 9000 + Math.random() * 14000;
         }
         if (shooting) {
           shooting.x += shooting.vx * dt;
           shooting.y += shooting.vy * dt;
-          shooting.life -= dt / 1400;
-          if (shooting.life <= 0) shooting = null;
-          else {
-            const tail = 150;
-            const grad = ctx.createLinearGradient(
-              shooting.x,
-              shooting.y,
-              shooting.x - tail,
-              shooting.y - tail * (shooting.vy / shooting.vx),
-            );
-            grad.addColorStop(0, `rgba(76,63,208,${0.55 * shooting.life})`);
-            grad.addColorStop(1, "rgba(6,182,212,0)");
+          shooting.life -= dt / 1500;
+          if (shooting.life <= 0) {
+            shooting = null;
+          } else {
+            const tail = 170;
+            const tx = shooting.x - tail;
+            const ty = shooting.y - tail * (shooting.vy / shooting.vx);
+            const grad = ctx.createLinearGradient(shooting.x, shooting.y, tx, ty);
+            grad.addColorStop(0, `rgba(${pal.accent[0]},${pal.accent[1]},${pal.accent[2]},${0.7 * shooting.life})`);
+            grad.addColorStop(1, `rgba(${pal.accent[0]},${pal.accent[1]},${pal.accent[2]},0)`);
             ctx.strokeStyle = grad;
-            ctx.lineWidth = 1.4;
+            ctx.lineWidth = 1.2;
             ctx.beginPath();
             ctx.moveTo(shooting.x, shooting.y);
-            ctx.lineTo(shooting.x - tail, shooting.y - tail * (shooting.vy / shooting.vx));
+            ctx.lineTo(tx, ty);
             ctx.stroke();
           }
         }
@@ -129,6 +144,7 @@ export function Starfield() {
       raf = requestAnimationFrame(draw);
     };
 
+    build();
     raf = requestAnimationFrame(draw);
 
     const onResize = () => build();
@@ -145,6 +161,14 @@ export function Starfield() {
         raf = requestAnimationFrame(draw);
       }
     };
+    const mo = new MutationObserver(() => {
+      pal = palette();
+      build();
+    });
+    mo.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme", "data-accent", "data-stars"],
+    });
 
     window.addEventListener("resize", onResize);
     window.addEventListener("pointermove", onPointer, { passive: true });
@@ -152,6 +176,7 @@ export function Starfield() {
 
     return () => {
       cancelAnimationFrame(raf);
+      mo.disconnect();
       window.removeEventListener("resize", onResize);
       window.removeEventListener("pointermove", onPointer);
       document.removeEventListener("visibilitychange", onVisibility);

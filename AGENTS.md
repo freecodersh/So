@@ -19,9 +19,22 @@ dashboard (history chart, spinning globe, country leaderboard, mix donut).
   `data-theme` on `<html>`; every colour is a CSS variable in `src/index.css`.
 - `.github/workflows/archive.yml` — daily `/api/export` backup into `archive/`
   (jsonl + gzip + meta), commits only when data changed. No secrets needed.
-- Visual direction: **dark space by default** — deep navy, aurora nebula, glowing planet
-  with orbit rings, cyan (`#7ff0ff`) → violet (`#b39cff`) → pink (`#ff8ec4`) accents.
-  Light mode is a full variable override at the top of `src/index.css`.
+- Visual direction: **Star Wars–style tactical console**. Near-black deck (`#03050b`),
+  hairline HUD frames with corner brackets, technical grid + faint scanlines, hologram
+  reticle behind the hero text (never over it). Light mode is the only full variable
+  override in `src/index.css`.
+- Four accent palettes on `<html data-accent>`: `nebula` (default), `aurora`, `ember`,
+  `violet`. Each sets `--accent`, `--accent-2`, `--accent-3`, `--accent-rgb`. Canvas
+  components read these via `getComputedStyle` and repaint on a MutationObserver, so
+  palette changes reach the globe and the starfield too.
+- `src/lib/prefs.ts` (`data-accent`, `data-stars`, `data-motion`, localStorage
+  `freebuff-prefs`) + `ControlDeck.tsx` popover drive customisation.
+- The planet is a **dot lattice**, not a solid sphere: 1,500 Fibonacci points, faint
+  graticule, orbit tick ring, glowing country nodes and great-circle traffic arcs from
+  the busiest visible node. No white fill, no text underneath.
+- Extra visualisations: `Pulse.tsx` (270° load gauge with tick ring, floor/mean/ceiling
+  readouts) and `CadenceStrip.tsx` (60-cell change histogram, accent for rises, red for
+  drops). Both sit in the `.grid-trio` row with the donut.
 
 ## Decisions worth remembering
 
@@ -36,6 +49,10 @@ dashboard (history chart, spinning globe, country leaderboard, mix donut).
 - Sparklines use the last 288 individual samples, averaged down to 48 points — never
   hourly buckets, which collapsed a young archive into one invisible point.
 - `Sparkline` strokes come from `--good`/`--bad`; a single sample renders as a dot.
+- Text contrast is measured, not guessed: body 15.7:1, dim 4.8:1, muted 7.9:1 on panels.
+  `--dim` is `#6b7f96` in dark mode to keep small caps above 4.5:1 — do not darken it.
+- Charts and canvases must use CSS variables, never literals: the earlier `--lime`/
+  `--rose` bug left sparklines invisible in every theme.
 - **First run seeds 72h of _estimated_ backfill** (`snapshots.seeded = 1`, deterministic
   PRNG) so the chart has a shape on day one. The UI draws estimates as a dashed cyan
   line and the tooltip says "estimated". Real samples append over them. Seeding is

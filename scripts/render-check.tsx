@@ -8,7 +8,10 @@ import { HistoryChart } from "../src/components/HistoryChart";
 import { Leaderboard } from "../src/components/Leaderboard";
 import { MixDonut } from "../src/components/MixDonut";
 import { Sparkline } from "../src/components/Sparkline";
+import { Pulse } from "../src/components/Pulse";
+import { CadenceStrip } from "../src/components/CadenceStrip";
 import type { Overview } from "../src/lib/api";
+import { compact } from "../src/lib/format";
 
 /** Uses the running API when available, otherwise a fixture, so the check never needs a server. */
 async function load(): Promise<{ data: Overview; source: string }> {
@@ -87,6 +90,22 @@ checks.push([
 ]);
 checks.push(["no undefined colour vars", !/var\(--(lime|rose)\)/.test(board)]);
 checks.push(["sparkline draws a line", /d="M0\.0,/.test(board)]);
+
+const gauge = renderToStaticMarkup(
+  <Pulse
+    total={data.total}
+    low={data.stats.low}
+    high={data.stats.high}
+    avg={data.stats.avg}
+    history={data.history}
+  />,
+);
+checks.push(["gauge draws ticks", (gauge.match(/<line/g) ?? []).length > 30]);
+checks.push(["gauge shows live count", gauge.includes(compact(data.total))]);
+
+const cadence = renderToStaticMarkup(<CadenceStrip history={data.history} />);
+checks.push(["cadence strip cells", (cadence.match(/heat-cell/g) ?? []).length >= 20]);
+checks.push(["cadence strip keys cells", cadence.includes("title=")]);
 
 const onePoint = renderToStaticMarkup(<Sparkline values={[1205]} />);
 checks.push(["single-sample spark shows a dot", onePoint.includes("<circle")]);

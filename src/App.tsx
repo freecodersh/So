@@ -5,7 +5,11 @@ import { Globe } from "./components/Globe";
 import { Leaderboard } from "./components/Leaderboard";
 import { MixDonut } from "./components/MixDonut";
 import { Starfield } from "./components/Starfield";
+import { Pulse } from "./components/Pulse";
+import { CadenceStrip } from "./components/CadenceStrip";
+import { ControlDeck } from "./components/ControlDeck";
 import { useTheme } from "./lib/theme";
+import { usePrefs } from "./lib/prefs";
 import { countryName, flagEmoji } from "./data/countries";
 import { clock, compact, nf, signed, timeAgo } from "./lib/format";
 
@@ -31,6 +35,7 @@ const Arrow = ({ dir }: { dir: "up" | "down" }) => (
 export default function App() {
   const [range, setRange] = useState<Range>(24);
   const { theme, toggle } = useTheme();
+  const { prefs, update } = usePrefs();
   const [data, setData] = useState<Overview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -91,32 +96,47 @@ export default function App() {
       <div className="shell">
         <header className="topbar">
           <div className="brand">
-            <span className="brand-mark">◍</span>
-            Freebuff <span className="brand-sub">/ orbital observatory</span>
+            <span className="brand-mark" aria-hidden="true">
+              ◍
+            </span>
+            Freebuff <span className="brand-sub">/ orbital command</span>
           </div>
           <span className="live-pill">
             <span className={`dot ${data?.stale ? "stale" : ""}`} />
-            {data?.stale ? "upstream lag" : "live"}
+            {data?.stale ? "upstream lag" : "live feed"}
           </span>
           <div className="topbar-right">
-            <span className="stamp">every 5 min · {data ? compact(data.collection.samples) : "—"} samples</span>
-          <button
-            className="btn icon-btn"
-            onClick={toggle}
-            aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-            title={theme === "dark" ? "Light mode" : "Dark mode"}
-          >
-            {theme === "dark" ? (
-              <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <circle cx="8" cy="8" r="3.2" stroke="currentColor" strokeWidth="1.4" />
-                <path d="M8 1v1.8M8 13.2V15M1 8h1.8M13.2 8H15M3 3l1.3 1.3M11.7 11.7 13 13M13 3l-1.3 1.3M4.3 11.7 3 13" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
-              </svg>
-            ) : (
-              <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                <path d="M13.2 10.2A5.6 5.6 0 0 1 5.8 2.8 5.6 5.6 0 1 0 13.2 10.2Z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
-              </svg>
-            )}
-          </button>
+            <span className="stamp">
+              5-min sweep · {data ? compact(data.collection.samples) : "—"} samples
+            </span>
+            <ControlDeck prefs={prefs} onChange={update} />
+            <button
+              className="btn icon-btn"
+              onClick={toggle}
+              aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              title={theme === "dark" ? "Light mode" : "Dark mode"}
+            >
+              {theme === "dark" ? (
+                <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <circle cx="8" cy="8" r="3.2" stroke="currentColor" strokeWidth="1.4" />
+                  <path
+                    d="M8 1v1.8M8 13.2V15M1 8h1.8M13.2 8H15M3 3l1.3 1.3M11.7 11.7 13 13M13 3l-1.3 1.3M4.3 11.7 3 13"
+                    stroke="currentColor"
+                    strokeWidth="1.3"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              ) : (
+                <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path
+                    d="M13.2 10.2A5.6 5.6 0 0 1 5.8 2.8 5.6 5.6 0 1 0 13.2 10.2Z"
+                    stroke="currentColor"
+                    strokeWidth="1.4"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              )}
+            </button>
             <button className="btn" onClick={onRefresh} disabled={busy}>
               <svg viewBox="0 0 12 12" fill="none" aria-hidden="true">
                 <path
@@ -145,8 +165,8 @@ export default function App() {
               the same time, across <em>{data?.mix.countries ?? "—"}</em> countries.
             </p>
             <div>
-              <div className="label" style={{ marginBottom: 14 }}>
-                Live builders · all countries
+              <div className="label" style={{ marginBottom: 12 }}>
+                Live builders · long-range scan
               </div>
               <div className="bignum">
                 {data ? (
@@ -160,20 +180,20 @@ export default function App() {
                 <span className={`delta ${dir ?? ""}`}>
                   {dir && <Arrow dir={dir} />}
                   {data?.delta !== null && data?.delta !== undefined
-                    ? `${signed(data.delta)} last hr`
+                    ? `${signed(data.delta)} vs last sample`
                     : "awaiting next sample"}
                 </span>
               </div>
             </div>
             <div className="hero-foot">
               <span>
-                Fetched <b>{data ? clock(data.fetchedAt) : "—"}</b>
+                Uplink <b>{data ? clock(data.fetchedAt) : "—"}</b>
               </span>
               <span>
                 Last sample <b>{data ? timeAgo(data.latestSampleAt) : "—"}</b>
               </span>
               <span>
-                Peak window <b>{peak !== null ? nf.format(peak) : "—"}</b>
+                Window peak <b>{peak !== null ? nf.format(peak) : "—"}</b>
               </span>
             </div>
           </div>
@@ -185,14 +205,14 @@ export default function App() {
               <span className="tile-foot">of everyone online</span>
             </div>
             <div className="tile">
-              <span className="label">Window average</span>
+              <span className="label">Window mean</span>
               <span className="tile-value">{avg !== null ? nf.format(avg) : "—"}</span>
               <span className="tile-foot">
                 <span>{range === "all" ? "all time" : `last ${range}h`}</span>
               </span>
             </div>
             <div className="tile">
-              <span className="label">Countries</span>
+              <span className="label">Sectors</span>
               <span className="tile-value">{data?.mix.countries ?? "—"}</span>
               <span className="tile-foot">
                 long tail <span>{data ? `${(100 - topShare).toFixed(1)}%` : "—"}</span>
@@ -224,9 +244,6 @@ export default function App() {
                 <span>
                   <i /> measured
                 </span>
-                <span>
-                  <i className="dash" /> estimate
-                </span>
               </div>
               <div className="range-tabs" style={{ marginLeft: 8 }}>
                 {RANGES.map((r) => (
@@ -245,13 +262,14 @@ export default function App() {
 
           <section className="card globe-card fade" style={{ animationDelay: "100ms" }}>
             <div className="card-head">
-              <span className="label">Live planet</span>
+              <span className="label">Planet scan</span>
               <span className="card-note">drag to orbit</span>
             </div>
             <div className="globe-stage">
               <Globe countries={data?.countries ?? []} />
               <div className="globe-caption">
-                <span>● node size = live builders</span>
+                <span>● node = live builders</span>
+                <span>— arc = traffic</span>
               </div>
             </div>
             <div className="globe-list">
@@ -269,14 +287,37 @@ export default function App() {
           </section>
         </div>
 
-        <div className="grid-lower">
-          <Leaderboard countries={data?.countries ?? []} countryCount={data?.mix.countries ?? 0} />
+        <div className="grid-trio">
+          <section className="card fade" style={{ animationDelay: "120ms" }}>
+            <div className="card-head">
+              <span className="label">Load gauge</span>
+              <span className="card-note">window range</span>
+            </div>
+            <Pulse
+              total={data?.total ?? 0}
+              low={data?.stats.low ?? null}
+              high={data?.stats.high ?? null}
+              avg={data?.stats.avg ?? null}
+              history={data?.history ?? []}
+            />
+          </section>
+
+          <section className="card fade" style={{ animationDelay: "140ms" }}>
+            <div className="card-head">
+              <span className="label">Sample cadence</span>
+              <span className="card-note">last {Math.min(60, data?.history.length ?? 0)}</span>
+            </div>
+            <CadenceStrip history={data?.history ?? []} />
+          </section>
+
           <MixDonut countries={data?.countries ?? []} countryCount={data?.mix.countries ?? 0} />
         </div>
 
+        <Leaderboard countries={data?.countries ?? []} countryCount={data?.mix.countries ?? 0} />
+
         <footer className="foot">
           <span>source · freebuff.com/api/live</span>
-          <span>5-minute samples · full history kept</span>
+          <span>5-minute sweeps · full history kept</span>
           <span>all points measured</span>
           <a href="https://freebuff.com/live" target="_blank" rel="noreferrer">
             original page ↗
