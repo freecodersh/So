@@ -474,6 +474,18 @@ body::after {
   gap: 18px;
   overflow: hidden;
   min-height: 264px;
+  /* A window onto the deep field: text sits in the shaded left, the nebula glows
+     through the right where only the reticle lives. */
+  background:
+    linear-gradient(100deg, rgba(4, 7, 14, 0.95) 0%, rgba(4, 7, 14, 0.9) 46%, rgba(4, 7, 14, 0.44) 74%, rgba(4, 7, 14, 0.2) 100%),
+    linear-gradient(180deg, rgba(4, 7, 14, 0.3) 0%, rgba(4, 7, 14, 0.08) 45%, rgba(4, 7, 14, 0.7) 100%);
+  backdrop-filter: blur(1.5px) saturate(1.08);
+  -webkit-backdrop-filter: blur(1.5px) saturate(1.08);
+}
+
+:root[data-theme="light"] .hero-main {
+  background:
+    linear-gradient(100deg, rgba(248, 250, 253, 0.96) 0%, rgba(248, 250, 253, 0.92) 48%, rgba(248, 250, 253, 0.6) 82%, rgba(248, 250, 253, 0.46) 100%);
 }
 
 /* thin hologram reticle in the corner — sits behind, never over text */
@@ -1002,13 +1014,19 @@ body::after {
   position: absolute;
   inset: 0;
   background:
-    radial-gradient(135% 115% at 50% 42%, rgba(3, 5, 11, 0) 0%, rgba(3, 5, 11, 0.1) 42%, rgba(3, 5, 11, 0.78) 100%),
-    linear-gradient(180deg, rgba(3, 5, 11, 0.82) 0%, rgba(3, 5, 11, 0.12) 18%, rgba(3, 5, 11, 0.14) 70%, rgba(3, 5, 11, 0.86) 100%);
+    radial-gradient(150% 125% at 50% 45%, rgba(3, 5, 11, 0) 0%, rgba(3, 5, 11, 0.05) 46%, rgba(3, 5, 11, 0.5) 100%),
+    linear-gradient(180deg, rgba(3, 5, 11, 0.5) 0%, rgba(3, 5, 11, 0.05) 20%, rgba(3, 5, 11, 0.08) 72%, rgba(3, 5, 11, 0.62) 100%);
 }
 
 :root[data-theme="light"] .backdrop::after {
+  /* Light mode keeps the photo as a faint pastel texture rather than a dark hole. */
   background:
-    radial-gradient(135% 115% at 50% 42%, rgba(242, 244, 250, 0.1) 0%, rgba(242, 244, 250, 0.5) 45%, rgba(238, 241, 248, 0.95) 100%);
+    radial-gradient(150% 125% at 50% 45%, rgba(246, 248, 252, 0.62) 0%, rgba(244, 247, 252, 0.76) 50%, rgba(238, 241, 248, 0.96) 100%);
+}
+
+:root[data-theme="light"] .backdrop img {
+  filter: saturate(0.5) contrast(0.86) brightness(1.35);
+  opacity: 0.6;
 }
 
 .backdrop img {
@@ -1025,12 +1043,14 @@ body::after {
   position: absolute;
   bottom: 4px;
   right: 8px;
-  font: 500 7.5px/1.2 var(--mono);
+  font: 500 8px/1.2 var(--mono);
   letter-spacing: 0.1em;
   text-transform: uppercase;
-  color: rgba(160, 180, 200, 0.5);
+  color: rgba(160, 180, 200, 0.55);
   z-index: 1;
 }
+
+:root[data-theme="light"] .backdrop-credit { color: rgba(70, 88, 110, 0.72); }
 
 :root[data-motion="off"] .backdrop img { animation: none; }
 

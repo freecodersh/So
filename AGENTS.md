@@ -32,11 +32,16 @@ dashboard (history chart, spinning globe, country leaderboard, mix donut).
 - The planet is a **dot lattice**, not a solid sphere: 1,500 Fibonacci points, faint
   graticule, orbit tick ring, glowing country nodes and great-circle traffic arcs from
   the busiest visible node. No white fill, no text underneath.
-- `SpaceBackdrop.tsx` layers real NASA/ESA imagery (`public/space/*.webp|jpg`, ~44–145 kB,
-  1800px wide, pre-darkened and blurred) under a heavy wash. Chosen from the deck
+- `SpaceBackdrop.tsx` layers real NASA/ESA imagery (`public/space/*.webp|jpg`, ~87–288 kB,
+  1800px wide, brightened slightly rather than pre-darkened) under an EDGE-ONLY vignette:
+  clear through the middle, dark at the frame edges, so the nebulae actually read while
+  panels carry their own opaque backgrounds for text contrast. Chosen from the deck
   (off/cliffs/helix/jet/tidal), stored as `freebuff-backdrop`, credit shown bottom-right.
   Sources: Webb Carina "Cosmic Cliffs", GALEX Helix Nebula, JPL black-hole jet and tidal
   disruption artist concepts — public NASA imagery, attributed on screen.
+- `.hero-main` is a "window onto the deep field": a left-to-right gradient keeps the
+  text column near-opaque and lets the image glow through the right where only the
+  reticle lives. Never darken the whole frame again — that read as a black page.
 - `/api/series?hours=&codes=` returns per-country points in the SAME buckets as
   `/api/overview` history, so the overlay shares one x axis. With countries on, the chart
   becomes a stacked area chart: each country is a band, a neutral "rest" band fills up to
