@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import type { CountrySlice } from "../lib/api";
 import { COUNTRY_INFO } from "../data/countries";
 import { BAND_COLORS } from "./HistoryChart";
+import { loadOutlines, type OutlineVectors } from "../lib/geo";
 
 type Props = { countries: CountrySlice[] };
 
@@ -155,6 +156,7 @@ export function Globe({ countries }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const dataRef = useRef(countries);
   dataRef.current = countries;
+  const outlinesRef = useRef<OutlineVectors | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -173,6 +175,12 @@ export function Globe({ countries }: Props) {
     let pal = palette();
 
     const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    // Country outlines arrive as one small JSON file; every later frame is vector maths.
+    let alive = true;
+    void loadOutlines().then((outlines) => {
+      if (alive) outlinesRef.current = outlines;
+    });
 
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
@@ -333,7 +341,7 @@ export function Globe({ countries }: Props) {
 
       // graticule
       ctx.lineWidth = 0.5;
-      ctx.strokeStyle = rgb(mix(pal.accent, [120, 96, 220], light ? 0.62 : 0.5), light ? 0.3 : 0.17);
+      ctx.strokeStyle = rgb(mix(pal.accent, [120, 96, 220], light ? 0.62 : 0.5), light ? 0.16 : 0.09);
       for (let lat = -60; lat <= 60; lat += 30) {
         ctx.beginPath();
         let pen = false;
@@ -376,9 +384,83 @@ export function Globe({ countries }: Props) {
         ctx.arc(p.x, p.y, 0.45 + depth * 0.8, 0, Math.PI * 2);
         ctx.fillStyle = rgb(
           light ? mix(dot.rgb, [38, 30, 96], 0.52) : dot.rgb,
-          (light ? 0.3 : 0.16) + depth * (light ? 0.52 : 0.6),
+          (light ? 0.2 : 0.1) + depth * (light ? 0.36 : 0.4),
         );
         ctx.fill();
+      }
+
+      // ── country outlines ────────────────────────────────────────────────────
+      // Coastlines and land borders are drawn as real geography on the sphere:
+      // every country faintly, and the live top countries in their band colours
+      // (the same palette as the stacked chart, so the globe and chips agree).
+      // The rotation is inlined here because this is the hottest loop on the page.
+      const outlines = outlinesRef.current;
+      if (outlines) {
+        const cl = Math.cos(lambda);
+        const sl = Math.sin(lambda);
+        const ct = Math.cos(tilt);
+        const st = Math.sin(tilt);
+
+        /** Traces one ring onto the visible hemisphere; true when all of it is visible. */
+        const trace = (vec: Float32Array) => {
+          let visible = true;
+          let pen = false;
+          const n = vec.length / 3;
+          for (let i = 0; i < n; i++) {
+            const vx = vec[i * 3];
+            const vy = vec[i * 3 + 1];
+            const vz = vec[i * 3 + 2];
+            const x1 = vx * cl - vz * sl;
+            const z1 = vx * sl + vz * cl;
+            const y2 = vy * ct - z1 * st;
+            const z2 = vy * st + z1 * ct;
+            if (z2 <= 0.02) {
+              visible = false;
+              pen = false;
+              continue;
+            }
+            const sx = cx + x1 * R;
+            const sy = cy - y2 * R;
+            if (!pen) {
+              ctx.moveTo(sx, sy);
+              pen = true;
+            } else ctx.lineTo(sx, sy);
+          }
+          return visible;
+        };
+
+        ctx.lineJoin = "round";
+        ctx.lineCap = "round";
+
+        const top = new Map<string, number>();
+        rows.forEach((row, i) => top.set(row.code, i));
+
+        // every other country in a single faint pass
+        ctx.beginPath();
+        for (const [code, rings] of Object.entries(outlines)) {
+          if (top.has(code)) continue;
+          for (const vec of rings) trace(vec);
+        }
+        ctx.strokeStyle = light ? "rgba(52,44,120,0.42)" : "rgba(146,196,255,0.32)";
+        ctx.lineWidth = 0.55;
+        ctx.stroke();
+
+        // the busiest countries, in their chart colours. Strokes only: filling a
+        // ring that runs over the limb would close it with a chart across the disc.
+        for (let i = 0; i < rows.length; i++) {
+          const rings = outlines[rows[i].code];
+          if (!rings) continue;
+          const col = hexRGB(BAND_COLORS[i % BAND_COLORS.length]);
+          ctx.beginPath();
+          for (const vec of rings) trace(vec);
+          ctx.strokeStyle = rgb(col, light ? 0.95 : 0.9);
+          ctx.lineWidth = 0.9;
+          ctx.stroke();
+          ctx.strokeStyle = rgb(col, 0.16);
+          ctx.lineWidth = 2.4;
+          ctx.stroke();
+        }
+        ctx.lineCap = "butt";
       }
 
       // warm light side: gold through rose, so the planet is not all cool blues
@@ -616,6 +698,7 @@ export function Globe({ countries }: Props) {
     canvas.addEventListener("pointercancel", onUp);
 
     return () => {
+      alive = false;
       cancelAnimationFrame(raf);
       observer.disconnect();
       mo.disconnect();
