@@ -737,12 +737,29 @@ body::after {
   min-height: 250px;
   display: grid;
   place-items: center;
-  padding: 26px 8px 4px;
+  padding: 18px 8px 6px;
   z-index: 1;
 }
 
-.globe-stage canvas { width: 100%; height: auto; max-height: 330px; cursor: grab; touch-action: none; }
+/*
+ * The drawing is square, so the box must be too. Sizing the canvas with
+ * width:100% + max-height used to stretch the square planet into a wide ellipse
+ * on any landscape card; the explicit square cap keeps the sphere round and
+ * centred at every viewport width.
+ */
+.globe-stage canvas {
+  width: min(100%, 368px);
+  height: auto;
+  aspect-ratio: 1 / 1;
+  max-height: none;
+  cursor: grab;
+  touch-action: none;
+}
 .globe-stage canvas:active { cursor: grabbing; }
+
+@media (max-width: 420px) {
+  .globe-stage { padding: 12px 6px 4px; }
+}
 
 .globe-caption {
   position: absolute;

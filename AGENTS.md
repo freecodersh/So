@@ -30,8 +30,20 @@ dashboard (history chart, spinning globe, country leaderboard, mix donut).
 - `src/lib/prefs.ts` (`data-accent`, `data-stars`, `data-motion`, localStorage
   `freebuff-prefs`) + `ControlDeck.tsx` popover drive customisation.
 - The planet is a **dot lattice**, not a solid sphere: 1,500 Fibonacci points, faint
-  graticule, orbit tick ring, glowing country nodes and great-circle traffic arcs from
-  the busiest visible node. No white fill, no text underneath.
+  graticule, glowing country nodes and great-circle traffic arcs from the busiest
+  visible node. No white fill, no text underneath.
+- The globe canvas MUST stay square. `width:100%` + `max-height` used to squash the
+  square drawing into a wide ellipse on landscape cards; the box is now
+  `width: min(100%, 368px); aspect-ratio: 1/1` and `resize()` takes the smaller side.
+  All artwork is sized off `R = size * 0.325` so the ring (×1.34, ×1.1 bands, glow)
+  fits inside the square with ~14px margins.
+- Globe visuals are deliberately colourful: iridescent dot hues (teal/green at the
+  equator through cyan/violet to magenta at the poles, precomputed in `DOTS`),
+  drifting magenta/violet/teal/gold nebula pockets inside the body, a rainbow tilted
+  ring with three orbiting satellites, twinkling tinted stars, a gold-rose light side
+  and nodes coloured with `BAND_COLORS` so the globe matches the stacked chart bands
+  and chips. Light theme gets a pale planet with deepened dots and rim, not a black
+  disc on a pastel page.
 - `SpaceBackdrop.tsx` layers real NASA/ESA imagery (`public/space/*.webp|jpg`, ~87–288 kB,
   1800px wide, brightened slightly rather than pre-darkened) under an EDGE-ONLY vignette:
   clear through the middle, dark at the frame edges, so the nebulae actually read while
