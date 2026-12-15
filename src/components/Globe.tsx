@@ -3,10 +3,10 @@ import type { CountrySlice } from "../lib/api";
 import { COUNTRY_INFO } from "../data/countries";
 import { BAND_COLORS } from "./HistoryChart";
 import { loadOutlines, type OutlineVectors } from "../lib/geo";
+import { lambdaFor, rotate, toVector, type V3 } from "../lib/sphere";
 
 type Props = { countries: CountrySlice[] };
 
-type V3 = { x: number; y: number; z: number };
 type RGB = [number, number, number];
 
 const GOLDEN = Math.PI * (3 - Math.sqrt(5));
@@ -24,24 +24,6 @@ function fibonacciGrid(count: number): { lat: number; lon: number }[] {
     });
   }
   return out;
-}
-
-function toVector(lat: number, lon: number): V3 {
-  const phi = (lat * Math.PI) / 180;
-  const lam = (lon * Math.PI) / 180;
-  return { x: Math.cos(phi) * Math.cos(lam), y: Math.sin(phi), z: Math.cos(phi) * Math.sin(lam) };
-}
-
-function rotate(v: V3, lambda: number, tilt: number): V3 {
-  const cl = Math.cos(lambda);
-  const sl = Math.sin(lambda);
-  const ct = Math.cos(tilt);
-  const st = Math.sin(tilt);
-  const x1 = v.x * cl - v.z * sl;
-  const z1 = v.x * sl + v.z * cl;
-  const y2 = v.y * ct - z1 * st;
-  const z2 = v.y * st + z1 * ct;
-  return { x: x1, y: y2, z: z2 };
 }
 
 function slerp(a: V3, b: V3, t: number): V3 {
@@ -165,7 +147,8 @@ export function Globe({ countries }: Props) {
     if (!ctx) return;
 
     let size = 340;
-    let lambda = -1.1;
+    // Start over the Atlantic–Africa side, which is land-rich and instantly readable.
+    let lambda = lambdaFor(-28);
     let tilt = 0.36;
     let dragging = false;
     let lastX = 0;
@@ -208,7 +191,8 @@ export function Globe({ countries }: Props) {
     const draw = (time: number) => {
       const rows = dataRef.current;
       const light = pal.light;
-      if (!dragging && performance.now() > resumeAt) lambda += 0.0026;
+      // Features drift eastward (left → right), the way the real Earth turns.
+      if (!dragging && performance.now() > resumeAt) lambda -= 0.0026;
       const R = size * 0.325;
       const cx = size / 2;
       const cy = size / 2;
@@ -393,7 +377,8 @@ export function Globe({ countries }: Props) {
       // Coastlines and land borders are drawn as real geography on the sphere:
       // every country faintly, and the live top countries in their band colours
       // (the same palette as the stacked chart, so the globe and chips agree).
-      // The rotation is inlined here because this is the hottest loop on the page.
+      // The rotation is inlined here because this is the hottest loop on the page; it
+      // must stay identical to `rotate()` in `lib/sphere` (same order, same signs).
       const outlines = outlinesRef.current;
       if (outlines) {
         const cl = Math.cos(lambda);

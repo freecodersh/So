@@ -7,8 +7,12 @@
  * and simplified to ~0.22° so the whole world is ~64 kB.
  *
  * Here we convert those rings to unit vectors once, so the render loop only has to
- * rotate and project — no per-frame trigonometry for ~5,900 points.
+ * rotate and project — no per-frame trigonometry for ~5,900 points. The projection
+ * convention lives in `sphere.ts` and is shared with the globe, so outlines line up
+ * with the nodes (and are not mirrored).
  */
+
+import { toVector } from "./sphere";
 
 export type OutlineVectors = Record<string, Float32Array[]>;
 
@@ -23,12 +27,10 @@ export function decodeOutlines(raw: Record<string, number[][]>): OutlineVectors 
       const n = Math.floor(flat.length / 2);
       const vec = new Float32Array(n * 3);
       for (let i = 0; i < n; i++) {
-        const lon = (flat[i * 2] * Math.PI) / 180;
-        const lat = (flat[i * 2 + 1] * Math.PI) / 180;
-        const cosLat = Math.cos(lat);
-        vec[i * 3] = cosLat * Math.cos(lon);
-        vec[i * 3 + 1] = Math.sin(lat);
-        vec[i * 3 + 2] = cosLat * Math.sin(lon);
+        const v = toVector(flat[i * 2 + 1], flat[i * 2]);
+        vec[i * 3] = v.x;
+        vec[i * 3 + 1] = v.y;
+        vec[i * 3 + 2] = v.z;
       }
       decoded.push(vec);
     }

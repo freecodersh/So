@@ -4,6 +4,7 @@
  * a browser. Run with `bun scripts/render-check.tsx`.
  */
 import { renderToStaticMarkup } from "react-dom/server";
+import { readFileSync } from "node:fs";
 import { HistoryChart, type StackData } from "../src/components/HistoryChart";
 import { Leaderboard } from "../src/components/Leaderboard";
 import { MixDonut } from "../src/components/MixDonut";
@@ -12,6 +13,8 @@ import { Pulse } from "../src/components/Pulse";
 import { CadenceStrip } from "../src/components/CadenceStrip";
 import { CountryPanel } from "../src/components/CountryPanel";
 import { countryFromLocale } from "../src/lib/viewer";
+import { decodeOutlines } from "../src/lib/geo";
+import { lambdaFor, projectGeographic, rotate, toVector } from "../src/lib/sphere";
 import type { CountryDetail, Overview } from "../src/lib/api";
 import { compact } from "../src/lib/format";
 
@@ -236,6 +239,78 @@ const mix = renderToStaticMarkup(
 );
 checks.push(["donut slices", (mix.match(/stroke-dasharray/g) ?? []).length >= 3]);
 checks.push(["donut total", mix.includes(String(data.mix.countries))]);
+
+// ── globe projection ──────────────────────────────────────────────────────────
+// The globe shipped mirrored for a while: a left-handed vector convention put Brazil
+// on the right and India on the left of Africa. These checks pin the orientation so a
+// sign flip can never reach the canvas again.
+const near = (a: number, b: number, eps = 0.02) => Math.abs(a - b) <= eps;
+const unit = (lat: number, lon: number) => {
+  const v = toVector(lat, lon);
+  return Math.hypot(v.x, v.y, v.z);
+};
+checks.push([
+  "sphere vectors are unit length",
+  [0, 30, -60, 89].every((lat) => near(unit(lat, lat * 3), 1, 1e-6)),
+]);
+const here = toVector(0, 0);
+checks.push(["lon 0 sits on +x", near(here.x, 1) && near(here.y, 0) && near(here.z, 0)]);
+const north = toVector(90, 0);
+checks.push(["north pole sits on +y", near(north.y, 1) && near(north.x, 0)]);
+
+const TILT = 0.36;
+const viewLon = 20;
+const view = lambdaFor(viewLon);
+const at = (lat: number, lon: number) => projectGeographic(lat, lon, view, TILT);
+
+// east is screen-right, west is screen-left — the exact thing that was inverted
+const india = at(22, 78);
+const brazil = at(-10, -50);
+checks.push(["India is east (right) of an Africa-centred view", india.x > 0.2]);
+checks.push(["Brazil is west (left) of an Africa-centred view", brazil.x < -0.1]);
+checks.push(["Brazil is not mirrored onto India's side", Math.sign(brazil.x) !== Math.sign(india.x)]);
+
+// north is screen-up
+const cairo = at(30, 31);
+const capeTown = at(-34, 18);
+checks.push(["northern places project above the centre", cairo.y > 0.1 && toVector(90, 0).y > 0]);
+checks.push(["northern places sit above southern ones", cairo.y > capeTown.y]);
+checks.push(["view centre lands on the disc axis", near(at(20, 20).x, 0, 0.02) && near(at(20, 20).z, 1, 0.02)]);
+
+// orthographic: nothing may project outside the unit disc (proportion guard)
+let outside = 0;
+for (let lat = -88; lat <= 88; lat += 8) {
+  for (let lon = -176; lon <= 176; lon += 8) {
+    const p = at(lat, lon);
+    if (Math.hypot(p.x, p.y) > 1.0001) outside++;
+  }
+}
+checks.push(["all projected points stay inside the disc", outside === 0]);
+
+// the real outline asset must decode through the same convention as the globe
+const outlineRaw = JSON.parse(readFileSync("public/geo/countries.json", "utf8")) as Record<
+  string,
+  number[][]
+>;
+const decoded = decodeOutlines({ BR: outlineRaw.BR, IN: outlineRaw.IN });
+const meanX = (code: string) => {
+  const vecs = decoded[code] ?? [];
+  let sum = 0;
+  let n = 0;
+  for (const vec of vecs) {
+    for (let i = 0; i < vec.length; i += 3) {
+      const v = { x: vec[i], y: vec[i + 1], z: vec[i + 2] };
+      const r = rotate(v, view, TILT);
+      if (r.z > 0) {
+        sum += r.x;
+        n++;
+      }
+    }
+  }
+  return n ? sum / n : NaN;
+};
+checks.push(["decoded Brazil outline lies west of Africa", meanX("BR") < -0.1]);
+checks.push(["decoded India outline lies east of Africa", meanX("IN") > 0.1]);
 
 let failed = 0;
 for (const [name, ok] of checks) {
