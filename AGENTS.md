@@ -46,11 +46,13 @@ dashboard (history chart, spinning globe, country leaderboard, mix donut).
   top 20 countries plus `other`, on the SAME bucket grid as `/api/overview` history.
   `other` is `total - sum(top)` so the stack closes exactly onto the total line. Long
   ranges merge base buckets to stay under 220 columns (~2 kB payload).
-- The top-N set is ranked by each country's SUM across the whole range, not by the
-  newest sample alone, with ties broken by latest value then code — so one noisy
-  sample cannot reshuffle the bands between refreshes. The selected set stays fixed
-  for the whole chart; a country outside it is simply counted inside `other`.
-  20 band colours are defined in `BAND_COLORS` (one per rank).
+- The top-N set is "top N right now": chosen by each country's count in the newest
+  sample, so the stack always includes whoever is on the live leaderboard (ranking by
+  whole-range SUM was tried first and hid countries that had just climbed, e.g. AU at
+  #11 with a range sum below #20). Ties break on range total, then code; if the newest
+  sweep names fewer than N countries, leftover slots go to the largest window totals.
+  The selected set stays fixed for the whole chart; a country outside it is simply
+  counted inside `other`. 20 band colours are defined in `BAND_COLORS` (one per rank).
 - Country stacking is OFF by default (`overlayOn` starts false): the chart opens on the
   plain total line, and countries is opt-in via the card button. Each band is an area;
   the total line sits on top. Axis is zero-based while stacked, autoscaled when off.

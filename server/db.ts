@@ -284,8 +284,9 @@ export function seriesFor(
   });
 
   if (all) {
-    // Rank by the total across the whole range so the set does not reshuffle on a
-    // single noisy sample; ties fall back to the latest value then the code.
+    // "Top N right now": chosen by the newest sample's count, matching the live
+    // leaderboard; range totals break ties, then code. Leftover slots (a sparse
+    // newest sweep) go to the largest window totals.
     const ranked = new Map<string, number>();
     for (const row of parsed) {
       for (const [code, v] of Object.entries(row.map)) {
@@ -293,16 +294,24 @@ export function seriesFor(
       }
     }
     const latest = parsed.at(-1)?.map ?? {};
-    const chosen = [...ranked.entries()]
-      .filter(([, v]) => v > 0)
+    const chosen = [...ranked.keys()]
+      .filter((code) => (latest[code] ?? 0) > 0)
       .sort(
         (a, b) =>
-          b[1] - a[1] ||
-          (latest[b[0]] ?? 0) - (latest[a[0]] ?? 0) ||
-          a[0].localeCompare(b[0]),
+          (latest[b] ?? 0) - (latest[a] ?? 0) ||
+          (ranked.get(b) ?? 0) - (ranked.get(a) ?? 0) ||
+          a.localeCompare(b),
       )
-      .slice(0, top)
-      .map(([code]) => code);
+      .slice(0, top);
+    if (chosen.length < top) {
+      const rest = [...ranked.entries()]
+        .filter(([code, v]) => v > 0 && !chosen.includes(code))
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+      for (const [code] of rest) {
+        if (chosen.length >= top) break;
+        chosen.push(code);
+      }
+    }
 
     const distinct = new Set(parsed.map((r) => Math.floor(r.t / baseBucket)));
     const stride = Math.max(1, Math.ceil(distinct.size / MAX_BUCKETS));
