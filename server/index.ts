@@ -160,6 +160,12 @@ Bun.serve({
     const url = new URL(req.url);
     const { pathname } = url;
 
+    // Local dev has no edge geolocation; the browser falls back to locale/timezone.
+    if (pathname === "/api/me") {
+      const raw = (process.env.VIEWER_COUNTRY ?? "").toUpperCase();
+      return json({ country: /^[A-Z]{2}$/.test(raw) && raw !== "XX" ? raw : null });
+    }
+
     if (pathname === "/api/overview") {
       const raw = url.searchParams.get("hours");
       const hours = raw === "all" ? null : Math.max(3, Number(raw) || 24);

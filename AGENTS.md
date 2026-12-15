@@ -62,13 +62,20 @@ dashboard (history chart, spinning globe, country leaderboard, mix donut).
   thin bands are still easy to click, especially on a phone. That readout bar always
   renders (idle hint) so selecting never shifts the chart.
 - Percentages come from the newest sample and sum to 100 across the 10 bands + other.
-- Australia station: `/api/country?code=AU&hours=` (Worker + local mirror `countryDetail`)
+- Country station: `/api/country?code=<ISO2>&hours=` (Worker + local mirror `countryDetail`)
   returns live count, share of the summed country counts, rank, delta vs the previous
   sample that mentions the country, window stats and a bucketed `points` series with
-  `{t, v, total}` so the chart can switch between builders and share %. Deliberately
-  independent of the top-20 list (AU often falls outside it). `AustraliaPanel.tsx`
-  sits between the trio row and the leaderboard, follows the range tabs and refetches
-  whenever the overview does (keyed on `data.fetchedAt`).
+  `{t, v, total}` so the chart can switch between builders and share %. Any two-letter
+  code is accepted (`/^[A-Z]{2}$/`, falls back to AU only when malformed); unknown
+  regions chart at zero instead of erroring. `CountryPanel.tsx` sits between the trio
+  row and the leaderboard. It defaults to the viewer's country: `GET /api/me` returns
+  Cloudflare's `request.cf.country` (local server: `VIEWER_COUNTRY` env or null), with
+  `src/lib/viewer.ts` falling back to `navigator.language` region → timezone map → AU.
+  A manual pick is stored in `localStorage` as `freebuff-country` and wins over geo;
+  the card note shows `auto · your region` vs `selected`. The station has its own
+  range tabs (24H/3D/7D/ALL, default 24H) independent of the main chart so you can
+  look past 24h without changing the overview; it refetches on range, country or
+  overview `data.fetchedAt`.
 - Extra visualisations: `Pulse.tsx` (270° load gauge with tick ring, floor/mean/ceiling
   readouts) and `CadenceStrip.tsx` (60-cell change histogram, accent for rises, red for
   drops). Both sit in the `.grid-trio` row with the donut.

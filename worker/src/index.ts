@@ -293,7 +293,9 @@ async function seriesFor(
  */
 async function countryDetail(env: Env, code: string | null, range: string | null) {
   await ensureSchema(env);
-  const want = (code ?? "AU").trim().toUpperCase().slice(0, 3) || "AU";
+  const raw = (code ?? "").trim().toUpperCase();
+  // Any two-letter region code is accepted; unknown ones just chart at zero.
+  const want = /^[A-Z]{2}$/.test(raw) ? raw : "AU";
   const wantsAll = range === "all";
   const hours = wantsAll ? null : Math.max(3, Number(range) || 24);
 
@@ -578,6 +580,15 @@ const json = (data: unknown, status = 200) =>
     headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
   });
 
+/** Cloudflare's IP country for this request, or null when unknown/anonymised. */
+function viewerCountry(request: Request): string | null {
+  const cf = (request as Request & { cf?: { country?: string } }).cf;
+  const raw = (cf?.country ?? request.headers.get("cf-ipcountry") ?? "").toUpperCase();
+  if (!/^[A-Z]{2}$/.test(raw)) return null;
+  if (raw === "XX" || raw === "T1") return null;
+  return raw;
+}
+
 export default {
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
     const payload = await fetchUpstream(env.UPSTREAM ?? UPSTREAM);
@@ -587,6 +598,12 @@ export default {
 
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+
+    // Viewer's country, from Cloudflare's edge geolocation (no cookie, no third
+    // party). Used only to pick the default country for the station panel.
+    if (url.pathname === "/api/me") {
+      return json({ country: viewerCountry(request) });
+    }
 
     // An assets-only deploy (no D1 bound yet) should still show the shell and a
     // readable message instead of a 500.
@@ -614,7 +631,7 @@ export default {
       );
     }
 
-    // Dedicated per-country card (Australia station).
+    // Dedicated per-country card (country station).
     if (url.pathname === "/api/country") {
       return json(await countryDetail(env, url.searchParams.get("code"), url.searchParams.get("hours")));
     }

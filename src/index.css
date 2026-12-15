@@ -1185,68 +1185,93 @@ body::after {
   .chip small { font-size: 8px; }
 }
 
-/* ── Australia station ───────────────────────────────────── */
-.au-card { position: relative; overflow: hidden; }
+/* ── Country station ─────────────────────────────────────── */
+.station-card { position: relative; overflow: hidden; }
+.station-range { margin-left: auto; }
+.station-range button { font-size: 8.5px; padding: 6px 9px; }
 
-.au-body {
+.station-body {
   display: grid;
   grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
   gap: 18px;
   padding: 14px 16px 16px;
 }
 
-.au-main {
+.station-main {
   display: flex;
   flex-direction: column;
   gap: 14px;
   min-width: 0;
 }
 
-.au-id { display: flex; align-items: center; gap: 10px; }
-.au-flag {
+.station-id { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.station-flag {
   font-size: 26px;
   line-height: 1;
   filter: drop-shadow(0 0 10px color-mix(in srgb, var(--accent) 34%, transparent));
 }
-.au-id b {
+.station-id-text { flex: 1; min-width: 0; }
+.station-select {
   display: block;
+  width: 100%;
+  max-width: 100%;
+  margin: 0;
+  padding: 0 22px 3px 0;
+  appearance: none;
+  -webkit-appearance: none;
+  border: 0;
+  border-bottom: 1px dashed var(--line-strong);
+  border-radius: 0;
+  background-color: transparent;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--accent) 50%),
+    linear-gradient(135deg, var(--accent) 50%, transparent 50%);
+  background-position: calc(100% - 11px) 42%, calc(100% - 6px) 42%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  color: var(--text);
   font: 700 15px/1.2 var(--sans);
   letter-spacing: 0.01em;
-  color: var(--text);
+  cursor: pointer;
+  color-scheme: dark;
 }
-.au-id small {
+:root[data-theme="light"] .station-select { color-scheme: light; }
+.station-select option { background: var(--panel); color: var(--text); }
+.station-select:hover { border-bottom-color: var(--accent); color: var(--accent-ink); }
+.station-select:focus-visible { outline: 1px solid var(--accent); outline-offset: 3px; }
+.station-id small {
   display: block;
-  margin-top: 3px;
+  margin-top: 4px;
   font: 600 9px/1.3 var(--mono);
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--dim);
 }
 
-.au-live { display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px; }
-.au-num {
+.station-live { display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px; }
+.station-num {
   font: 700 clamp(2rem, 3.4vw, 2.7rem)/1 var(--mono);
   letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
   color: var(--text);
 }
-.au-live .delta { padding: 4px 7px; font-size: 10px; }
+.station-live .delta { padding: 4px 7px; font-size: 10px; }
 
-.au-share { display: flex; flex-direction: column; gap: 7px; }
-.au-share-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
-.au-share-head b {
+.station-share { display: flex; flex-direction: column; gap: 7px; }
+.station-share-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.station-share-head b {
   font: 700 13px/1 var(--mono);
   font-variant-numeric: tabular-nums;
   color: var(--accent-ink);
 }
-.au-meter {
+.station-meter {
   position: relative;
   height: 6px;
   border-radius: 3px;
   background: var(--track);
   overflow: hidden;
 }
-.au-meter i {
+.station-meter i {
   position: absolute;
   inset: 0 auto 0 0;
   border-radius: 3px;
@@ -1255,33 +1280,33 @@ body::after {
   transition: width 400ms ease;
 }
 
-.au-stats {
+.station-stats {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
   padding-top: 12px;
   border-top: 1px solid var(--line);
 }
-.au-stats div { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
-.au-stats span {
+.station-stats div { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.station-stats span {
   font: 600 8.5px/1.2 var(--mono);
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--dim);
   white-space: nowrap;
 }
-.au-stats b {
+.station-stats b {
   font: 700 14px/1 var(--mono);
   font-variant-numeric: tabular-nums;
   color: var(--text);
 }
 
-.au-chart { position: relative; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-.au-chart-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.au-seg button { font-size: 8.5px; padding: 5px 8px; }
-.au-chart svg { display: block; width: 100%; height: auto; touch-action: pan-y; }
-.au-tip { font-size: 10px; }
-.au-empty {
+.station-chart { position: relative; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.station-chart-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 10px; }
+.station-seg button { font-size: 8.5px; padding: 5px 8px; }
+.station-chart svg { display: block; width: 100%; height: auto; touch-action: pan-y; }
+.station-tip { font-size: 10px; }
+.station-empty {
   display: grid;
   place-items: center;
   min-height: 140px;
@@ -1291,21 +1316,24 @@ body::after {
   font: 600 10px/1.4 var(--mono);
   letter-spacing: 0.08em;
   text-transform: uppercase;
+  text-align: center;
+  padding: 10px 14px;
 }
 
 @media (max-width: 860px) {
-  .au-body { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .station-body { grid-template-columns: minmax(0, 1fr); gap: 14px; }
 }
 
 @media (max-width: 640px) {
-  .au-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 12px; }
-  .au-flag { font-size: 22px; }
+  .station-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 12px; }
+  .station-flag { font-size: 22px; }
+  .station-range { margin-left: 0; }
 }
 
 /* Light theme: the station's small caps need the darker muted ink. */
-:root[data-theme="light"] .au-id small,
-:root[data-theme="light"] .au-stats span,
-:root[data-theme="light"] .au-chart svg text {
+:root[data-theme="light"] .station-id small,
+:root[data-theme="light"] .station-stats span,
+:root[data-theme="light"] .station-chart svg text {
   color: var(--muted);
   fill: var(--muted);
 }

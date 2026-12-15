@@ -412,7 +412,8 @@ export type CountryDetail = {
 
 /** Dedicated per-country card data (Australia station), mirroring the Worker. */
 export function countryDetail(code: string | null, hours: number | null): CountryDetail {
-  const want = (code ?? "AU").trim().toUpperCase().slice(0, 3) || "AU";
+  const raw = (code ?? "").trim().toUpperCase();
+  const want = /^[A-Z]{2}$/.test(raw) ? raw : "AU";
   const now = Date.now();
   const since = hours === null ? 0 : now - hours * 3_600_000;
   const span = hours === null ? now - (firstSampleAt() ?? now) : hours * 3_600_000;

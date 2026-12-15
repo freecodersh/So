@@ -10,7 +10,8 @@ import { MixDonut } from "../src/components/MixDonut";
 import { Sparkline } from "../src/components/Sparkline";
 import { Pulse } from "../src/components/Pulse";
 import { CadenceStrip } from "../src/components/CadenceStrip";
-import { AustraliaPanel } from "../src/components/AustraliaPanel";
+import { CountryPanel } from "../src/components/CountryPanel";
+import { countryFromLocale } from "../src/lib/viewer";
 import type { CountryDetail, Overview } from "../src/lib/api";
 import { compact } from "../src/lib/format";
 
@@ -125,7 +126,7 @@ const focused = renderToStaticMarkup(
 checks.push(["pinned band shows a percentage", /\d+\.\d%/.test(focused)]);
 checks.push(["pinned band labels the band itself", focused.includes("band-label") && focused.includes(topCodes[0])]);
 
-// Australia station panel
+// Country station panel
 const auDetail: CountryDetail = {
   code: "AU",
   rangeHours: 24,
@@ -145,17 +146,56 @@ const auDetail: CountryDetail = {
     total: h.total,
   })),
 };
-const au = renderToStaticMarkup(<AustraliaPanel detail={auDetail} range={24} />);
-checks.push(["australia panel shows the live count", au.includes(">97<")]);
-checks.push(["australia panel shows rank and share", au.includes("#13") && au.includes("1.54%")]);
-checks.push(["australia panel draws its chart", au.includes("url(#auFill)") && au.includes("<path")]);
-checks.push(["australia panel has a share meter", au.includes('class="au-meter"')]);
-const auEmpty = renderToStaticMarkup(<AustraliaPanel detail={null} range={24} />);
-checks.push(["australia panel handles no data", auEmpty.includes("Listening for Australian samples")]);
-const auNoPoints = renderToStaticMarkup(
-  <AustraliaPanel detail={{ ...auDetail, points: [], stats: { ...auDetail.stats, samples: 0 } }} range={24} />,
+const station = renderToStaticMarkup(
+  <CountryPanel code="AU" auto detail={auDetail} range={24} onPick={() => {}} onRange={() => {}} />,
 );
-checks.push(["australia panel handles an empty window", auNoPoints.includes("No Australian samples")]);
+checks.push(["country station shows the live count", station.includes(">97<")]);
+checks.push(["country station shows rank and share", station.includes("#13") && station.includes("1.54%")]);
+checks.push(["country station draws its chart", station.includes("url(#stationFill)") && station.includes("<path")]);
+checks.push(["country station has a share meter", station.includes('class="station-meter"')]);
+checks.push([
+  "country station lists any country to pick",
+  station.includes("<select") && station.includes("United States (US)") && station.includes("Australia (AU)"),
+]);
+checks.push([
+  "country station has its own range tabs beyond 24h",
+  station.includes('aria-label="Station range"') && station.includes(">3D<") && station.includes(">7D<") && station.includes(">ALL<"),
+]);
+checks.push(["country station labels auto region", station.includes("auto · your region")]);
+const stationPicked = renderToStaticMarkup(
+  <CountryPanel
+    code="BR"
+    auto={false}
+    detail={{ ...auDetail, code: "BR", live: 412, share: 4.2, rank: 4, points: auDetail.points.map((p) => ({ ...p, v: p.v * 3 })) }}
+    range={168}
+    onPick={() => {}}
+    onRange={() => {}}
+  />,
+);
+checks.push([
+  "country station switches country and range",
+  stationPicked.includes("Brazil") && stationPicked.includes(">412<") && stationPicked.includes("last 168h") && stationPicked.includes("selected"),
+]);
+const auEmpty = renderToStaticMarkup(
+  <CountryPanel code="AU" auto detail={null} range={24} onPick={() => {}} onRange={() => {}} />,
+);
+checks.push(["country station handles no data", auEmpty.includes("Listening for Australia samples")]);
+const auNoPoints = renderToStaticMarkup(
+  <CountryPanel
+    code="AU"
+    auto
+    detail={{ ...auDetail, points: [], stats: { ...auDetail.stats, samples: 0 } }}
+    range={24}
+    onPick={() => {}}
+    onRange={() => {}}
+  />,
+);
+checks.push(["country station handles an empty window", auNoPoints.includes("No Australia samples")]);
+
+// viewer country fallbacks (pure helpers)
+checks.push(["viewer country from language tag", countryFromLocale("en-AU", null) === "AU"]);
+checks.push(["viewer country from timezone fallback", countryFromLocale("en", "Europe/Berlin") === "DE"]);
+checks.push(["viewer country unknown returns null", countryFromLocale("eo", "Mars/Olympus") === null]);
 
 const board = renderToStaticMarkup(
   <Leaderboard countries={data.countries} countryCount={data.mix.countries} />,

@@ -18,7 +18,8 @@ import { SpaceBackdrop } from "./components/SpaceBackdrop";
 import { Pulse } from "./components/Pulse";
 import { CadenceStrip } from "./components/CadenceStrip";
 import { ControlDeck } from "./components/ControlDeck";
-import { AustraliaPanel } from "./components/AustraliaPanel";
+import { CountryPanel } from "./components/CountryPanel";
+import { detectViewerCountry, readStoredCountry, storeCountry } from "./lib/viewer";
 import { useTheme } from "./lib/theme";
 import { usePrefs } from "./lib/prefs";
 import { countryName, flagEmoji } from "./data/countries";
@@ -52,7 +53,12 @@ export default function App() {
   const [overlayOn, setOverlayOn] = useState(false);
   const [stack, setStack] = useState<StackSeries | null>(null);
   const [focus, setFocus] = useState<string | null>(null);
-  const [au, setAu] = useState<CountryDetail | null>(null);
+  // Country station: opens on the viewer's own region (edge geo → locale → AU),
+  // remembers a manual pick, and has its own range tabs independent of the main chart.
+  const [country, setCountry] = useState<string | null>(() => readStoredCountry());
+  const [autoCountry, setAutoCountry] = useState(() => readStoredCountry() === null);
+  const [stationRange, setStationRange] = useState<Range>(24);
+  const [station, setStation] = useState<CountryDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -96,20 +102,39 @@ export default function App() {
     return () => controller.abort();
   }, [overlayOn, range]);
 
-  // Dedicated Australia station follows the same range tabs as the main chart and
-  // refreshes whenever the overview does (60s poll, refresh button, new range).
+  // No remembered pick yet: ask the edge where this visitor is.
+  useEffect(() => {
+    if (country) return;
+    const controller = new AbortController();
+    detectViewerCountry(controller.signal)
+      .then((code) => setCountry(code))
+      .catch(() => {});
+    return () => controller.abort();
+  }, [country]);
+
+  // Station samples follow its own range tabs, the chosen country and every
+  // overview refresh (60s poll, refresh button).
   const fetchedAt = data?.fetchedAt ?? null;
   useEffect(() => {
+    if (!country) return;
     const controller = new AbortController();
     void (async () => {
       try {
-        setAu(await getCountry("AU", range, controller.signal));
+        setStation(await getCountry(country, stationRange, controller.signal));
       } catch (err) {
-        if ((err as Error).name !== "AbortError") setAu(null);
+        if ((err as Error).name !== "AbortError") setStation(null);
       }
     })();
     return () => controller.abort();
-  }, [range, fetchedAt]);
+  }, [country, stationRange, fetchedAt]);
+
+  const onPickCountry = (code: string) => {
+    if (code === country) return;
+    storeCountry(code);
+    setAutoCountry(false);
+    setStation(null);
+    setCountry(code);
+  };
 
   /** Share of the live total for a band at the latest sample. */
   const shareOf = (code: string) => {
@@ -451,7 +476,14 @@ export default function App() {
           <MixDonut countries={data?.countries ?? []} countryCount={data?.mix.countries ?? 0} />
         </div>
 
-        <AustraliaPanel detail={au} range={range} />
+        <CountryPanel
+          code={country ?? "AU"}
+          auto={autoCountry}
+          detail={station}
+          range={stationRange}
+          onPick={onPickCountry}
+          onRange={setStationRange}
+        />
 
         <Leaderboard countries={data?.countries ?? []} countryCount={data?.mix.countries ?? 0} />
 

@@ -1,9 +1,17 @@
 import { useMemo, useState, type PointerEvent } from "react";
 import type { CountryDetail, Range } from "../lib/api";
 import { clock, nf, signed, smoothPath } from "../lib/format";
-import { flagEmoji } from "../data/countries";
+import { COUNTRY_INFO, countryName, flagEmoji } from "../data/countries";
 
-type Props = { detail: CountryDetail | null; range: Range };
+type Props = {
+  code: string;
+  /** True while the panel is showing the auto-detected viewer country. */
+  auto: boolean;
+  detail: CountryDetail | null;
+  range: Range;
+  onPick: (code: string) => void;
+  onRange: (range: Range) => void;
+};
 
 type Mode = "count" | "share";
 
@@ -11,18 +19,34 @@ const W = 460;
 const H = 148;
 const PAD = { top: 12, right: 12, bottom: 20, left: 40 };
 
+const STATION_RANGES: { label: string; range: Range }[] = [
+  { label: "24H", range: 24 },
+  { label: "3D", range: 72 },
+  { label: "7D", range: 168 },
+  { label: "ALL", range: "all" },
+];
+
+/** Every country we know a name for, alphabetical, for the station picker. */
+const OPTIONS = Object.keys(COUNTRY_INFO)
+  .map((code) => ({ code, name: COUNTRY_INFO[code].name }))
+  .sort((a, b) => a.name.localeCompare(b.name));
+
 /**
- * Dedicated station panel for one country (Australia). Shows the live count and
- * rank, how its share of everyone online is moving, and a chart that can switch
- * between raw builders and percent share of the global total.
+ * Dedicated station panel for one country. Opens on the viewer's own region and
+ * can be switched to any country; has its own range tabs so you can look past the
+ * last 24 hours independently of the main chart, and switches between raw builder
+ * counts and percent share of the global total.
  */
-export function AustraliaPanel({ detail, range }: Props) {
+export function CountryPanel({ code, auto, detail, range, onPick, onRange }: Props) {
   const [mode, setMode] = useState<Mode>("count");
   const [hover, setHover] = useState<number | null>(null);
 
+  const data = detail && detail.code === code ? detail : null;
+  const name = countryName(code);
+
   const model = useMemo(() => {
-    if (!detail || detail.points.length === 0) return null;
-    const pts = detail.points;
+    if (!data || data.points.length === 0) return null;
+    const pts = data.points;
     const values = pts.map((p) => (mode === "share" ? (p.total > 0 ? (p.v / p.total) * 100 : 0) : p.v));
     const rawMin = Math.min(...values);
     const rawMax = Math.max(...values);
@@ -31,8 +55,7 @@ export function AustraliaPanel({ detail, range }: Props) {
     const minSpan = mode === "share" ? 0.4 : 8;
     let lo = rawMin - Math.max(minSpan, (rawMax - rawMin) * 0.2);
     let hi = rawMax + Math.max(minSpan, (rawMax - rawMin) * 0.2);
-    if (mode === "share") lo = Math.max(0, lo);
-    else lo = Math.max(0, lo);
+    lo = Math.max(0, lo);
     if (hi - lo < 1e-6) hi = lo + 1;
 
     const t0 = pts[0].t;
@@ -58,29 +81,13 @@ export function AustraliaPanel({ detail, range }: Props) {
     const ticksY = 3;
     const yTicks = Array.from({ length: ticksY + 1 }, (_, i) => lo + ((hi - lo) * i) / ticksY);
 
-    // Peak within the window (by whatever the chart is showing).
-    const peak = drawn.reduce((best, p) => (p.v > best.v ? p : best), drawn[0]);
+    return { drawn, line, area, fmt, yTicks, y, lo, hi, t0: pts[0].t, t1: pts[pts.length - 1].t };
+  }, [data, mode]);
 
-    return { drawn, line, area, fmt, yTicks, y, lo, hi, peak, t0: pts[0].t, t1: pts[pts.length - 1].t };
-  }, [detail, mode]);
-
-  if (!detail) {
-    return (
-      <section className="card fade" style={{ animationDelay: "150ms" }}>
-        <div className="card-head">
-          <span className="label">Australia · dedicated station</span>
-        </div>
-        <div className="panel-pad" style={{ color: "var(--dim)", font: "500 12px/1.6 var(--mono)" }}>
-          Listening for Australian samples…
-        </div>
-      </section>
-    );
-  }
-
-  const hasData = model !== null;
-  const active = hasData && hover !== null ? model.drawn[hover] : null;
-  const delta = detail.delta;
+  const active = model && hover !== null ? model.drawn[hover] : null;
+  const delta = data?.delta ?? null;
   const dir = delta === null || delta === 0 ? null : delta > 0 ? "up" : "down";
+  const isLong = range === "all" || range > 48;
 
   const onMove = (event: PointerEvent<SVGSVGElement>) => {
     if (!model) return;
@@ -99,104 +106,128 @@ export function AustraliaPanel({ detail, range }: Props) {
   };
 
   return (
-    <section className="card au-card fade" style={{ animationDelay: "150ms" }}>
+    <section className="card station-card fade" style={{ animationDelay: "150ms" }}>
       <div className="card-head">
-        <span className="label">Australia · dedicated station</span>
-        <span className="card-note">AU · {range === "all" ? "all time" : `last ${range}h`}</span>
+        <span className="label">Country station</span>
+        <span className="card-note">
+          {auto ? "auto · your region" : "selected"} · {range === "all" ? "all time" : `last ${range}h`}
+        </span>
+        <div className="seg station-seg station-range" role="group" aria-label="Station range">
+          {STATION_RANGES.map((r) => (
+            <button
+              key={String(r.range)}
+              type="button"
+              aria-pressed={range === r.range}
+              onClick={() => onRange(r.range)}
+            >
+              {r.label}
+            </button>
+          ))}
+        </div>
       </div>
 
-      <div className="au-body">
-        <div className="au-main">
-          <div className="au-id">
-            <span className="flag au-flag" aria-hidden="true">
-              {flagEmoji("AU")}
+      <div className="station-body">
+        <div className="station-main">
+          <div className="station-id">
+            <span className="flag station-flag" aria-hidden="true">
+              {flagEmoji(code)}
             </span>
-            <div>
-              <b>Australia</b>
+            <div className="station-id-text">
+              <select
+                className="station-select"
+                value={code}
+                onChange={(event) => onPick(event.target.value)}
+                aria-label="Choose a country"
+                title="Choose any country"
+              >
+                {OPTIONS.map((o) => (
+                  <option key={o.code} value={o.code}>
+                    {o.name} ({o.code})
+                  </option>
+                ))}
+                {!COUNTRY_INFO[code] && <option value={code}>{name} ({code})</option>}
+              </select>
               <small>
-                {detail.rank ? `#${detail.rank}` : "unranked"} of {detail.countryCount} countries ·{" "}
-                {detail.updatedAt ? clock(detail.updatedAt) : "—"}
+                {data
+                  ? data.rank
+                    ? `#${data.rank} of ${data.countryCount} countries · ${data.updatedAt ? clock(data.updatedAt) : "—"}`
+                    : `outside the latest sweep · ${data.countryCount} countries reporting`
+                  : "loading samples…"}
               </small>
             </div>
           </div>
 
-          <div className="au-live">
-            <span className="au-num">{nf.format(detail.live)}</span>
+          <div className="station-live">
+            <span className="station-num">{data ? nf.format(data.live) : "—"}</span>
             <span className={`delta ${dir ?? ""}`}>
-              {delta === null
-                ? "awaiting next sample"
-                : `${signed(delta)} vs last sample`}
+              {!data ? "syncing" : delta === null ? "awaiting next sample" : `${signed(delta)} vs last sample`}
             </span>
           </div>
 
-          <div className="au-share">
-            <div className="au-share-head">
+          <div className="station-share">
+            <div className="station-share-head">
               <span className="label">Share of everyone online</span>
-              <b>{detail.share.toFixed(2)}%</b>
+              <b>{data ? `${data.share.toFixed(2)}%` : "—"}</b>
             </div>
-            <div className="au-meter" role="img" aria-label={`${detail.share.toFixed(2)} percent of live builders`}>
-              <i style={{ width: `${Math.max(1.5, Math.min(100, detail.share))}%` }} />
+            <div
+              className="station-meter"
+              role="img"
+              aria-label={data ? `${data.share.toFixed(2)} percent of live builders` : "share loading"}
+            >
+              <i style={{ width: `${Math.max(1.5, Math.min(100, data?.share ?? 0))}%` }} />
             </div>
           </div>
 
-          <div className="au-stats">
+          <div className="station-stats">
             <div>
               <span>window low</span>
-              <b>{detail.stats.low !== null ? nf.format(detail.stats.low) : "—"}</b>
+              <b>{data?.stats.low !== null && data?.stats.low !== undefined ? nf.format(data.stats.low) : "—"}</b>
             </div>
             <div>
               <span>window mean</span>
-              <b>{detail.stats.avg !== null ? nf.format(detail.stats.avg) : "—"}</b>
+              <b>{data?.stats.avg !== null && data?.stats.avg !== undefined ? nf.format(data.stats.avg) : "—"}</b>
             </div>
             <div>
               <span>window peak</span>
-              <b>{detail.stats.high !== null ? nf.format(detail.stats.high) : "—"}</b>
+              <b>{data?.stats.high !== null && data?.stats.high !== undefined ? nf.format(data.stats.high) : "—"}</b>
             </div>
             <div>
               <span>sampled</span>
-              <b>{detail.stats.samples}</b>
+              <b>{data ? data.stats.samples : "—"}</b>
             </div>
           </div>
         </div>
 
-        <div className="au-chart">
-          <div className="au-chart-bar">
+        <div className="station-chart">
+          <div className="station-chart-bar">
             <span className="label">
-              {mode === "share" ? "Share of live" : "Builders in Australia"}
+              {mode === "share" ? `Share of live · ${name}` : `Builders in ${name}`}
             </span>
-            <div className="seg au-seg" role="group" aria-label="Chart measure">
-              <button
-                type="button"
-                aria-pressed={mode === "count"}
-                onClick={() => setMode("count")}
-              >
+            <div className="seg station-seg" role="group" aria-label="Chart measure">
+              <button type="button" aria-pressed={mode === "count"} onClick={() => setMode("count")}>
                 builders
               </button>
-              <button
-                type="button"
-                aria-pressed={mode === "share"}
-                onClick={() => setMode("share")}
-              >
+              <button type="button" aria-pressed={mode === "share"} onClick={() => setMode("share")}>
                 share %
               </button>
             </div>
           </div>
 
-          {hasData ? (
+          {model ? (
             <>
               <svg
                 viewBox={`0 0 ${W} ${H}`}
                 role="img"
                 aria-label={
                   mode === "share"
-                    ? "Australia's share of live builders over time"
-                    : "Live builders in Australia over time"
+                    ? `${name}'s share of live builders over time`
+                    : `Live builders in ${name} over time`
                 }
                 onPointerMove={onMove}
                 onPointerLeave={() => setHover(null)}
               >
                 <defs>
-                  <linearGradient id="auFill" x1="0" y1="0" x2="0" y2="1">
+                  <linearGradient id="stationFill" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.34" />
                     <stop offset="100%" stopColor="var(--accent)" stopOpacity="0" />
                   </linearGradient>
@@ -231,8 +262,9 @@ export function AustraliaPanel({ detail, range }: Props) {
 
                 {model.drawn.length > 1 ? (
                   <>
-                    <path d={model.area} fill="url(#auFill)" />
+                    <path d={model.area} fill="url(#stationFill)" />
                     <path
+                      className="station-line"
                       d={model.line}
                       fill="none"
                       stroke="var(--accent)"
@@ -265,7 +297,7 @@ export function AustraliaPanel({ detail, range }: Props) {
                   letterSpacing="0.04em"
                   textAnchor="start"
                 >
-                  {range === "all" || range > 48
+                  {isLong
                     ? new Date(model.t0).toLocaleDateString("en-GB", { day: "2-digit", month: "short" })
                     : clock(model.t0)}
                 </text>
@@ -278,7 +310,7 @@ export function AustraliaPanel({ detail, range }: Props) {
                   letterSpacing="0.04em"
                   textAnchor="end"
                 >
-                  {range === "all" || range > 48
+                  {isLong
                     ? new Date(model.t1).toLocaleDateString("en-GB", { day: "2-digit", month: "short" })
                     : clock(model.t1)}
                 </text>
@@ -308,7 +340,7 @@ export function AustraliaPanel({ detail, range }: Props) {
 
               {active && (
                 <div
-                  className="chart-tip au-tip"
+                  className="chart-tip station-tip"
                   style={{
                     left: `${(active.px / W) * 100}%`,
                     top: `${Math.max(4, (active.py / H) * 100)}%`,
@@ -320,7 +352,11 @@ export function AustraliaPanel({ detail, range }: Props) {
               )}
             </>
           ) : (
-            <div className="au-empty">No Australian samples in this window yet.</div>
+            <div className="station-empty">
+              {data
+                ? `No ${name} samples in this window yet.`
+                : `Listening for ${name} samples…`}
+            </div>
           )}
         </div>
       </div>
