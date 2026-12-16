@@ -1,8 +1,8 @@
 {
-  "generatedAt": "2026-12-15T04:54:34.545Z",
+  "generatedAt": "2026-12-16T03:55:27.399Z",
   "interval": "5m",
-  "samples": 227,
+  "samples": 504,
   "first": 1797242517354,
-  "last": 1797310216949,
-  "latestTotal": 6121
+  "last": 1797393316891,
+  "latestTotal": 6307
 }
