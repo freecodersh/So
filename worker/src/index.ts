@@ -409,10 +409,9 @@ async function overview(env: Env, range: string | null) {
   ).first<{ id: number; takenAt: number; total: number; json: string | null }>();
 
   const [previous, historyRows, countryRows, totals, allTime] = await Promise.all([
-    env.DB.prepare("SELECT id, total FROM snapshots ORDER BY bucket DESC LIMIT 1 OFFSET 1").first<{
-      id: number;
-      total: number;
-    }>(),
+    env.DB.prepare(
+      "SELECT id, total, taken_at AS takenAt, countries_json AS json FROM snapshots ORDER BY bucket DESC LIMIT 1 OFFSET 1",
+    ).first<{ id: number; total: number; takenAt: number; json: string | null }>(),
     env.DB.prepare(
       `SELECT CAST(taken_at / ? AS INTEGER) * ? AS t, ROUND(AVG(total)) AS total
        FROM snapshots WHERE taken_at >= ? GROUP BY t ORDER BY t ASC`,
@@ -455,6 +454,22 @@ async function overview(env: Env, range: string | null) {
 
   const top = countries.slice(0, TOP);
 
+  // Per-country change since the previous sample: the leaderboard's Δ 5m column and
+  // "Risers" sort both read this, so it has to come from the last snapshot's JSON.
+  const prevMap: CountryMap = previous?.json
+    ? parseCountries(previous.json)
+    : previous
+      ? Object.fromEntries(
+          (
+            (
+              await env.DB.prepare(
+                "SELECT code, count FROM country_counts WHERE snapshot_id = ?",
+              ).bind(previous.id).all<{ code: string; count: number }>()
+            ).results ?? []
+          ).map((r) => [r.code, r.count]),
+        )
+      : {};
+
   // Sparklines: individual samples (not hourly averages), so a young archive still
   // renders a line. Long histories are averaged down to at most SPARK_POINTS values.
   const recent = await env.DB.prepare(
@@ -491,12 +506,12 @@ async function overview(env: Env, range: string | null) {
     fetchedAt: latest?.takenAt ?? Date.now(),
     stale: false,
     latestSampleAt: latest?.takenAt ?? null,
-    prevSampleAt: null,
+    prevSampleAt: previous?.takenAt ?? null,
     history: (historyRows.results ?? []).map((r) => ({ t: r.t, total: r.total, seeded: false })),
     countries: top.map((c) => ({
       code: c.code,
       count: c.count,
-      previous: null,
+      previous: prevMap[c.code] ?? null,
       share: (c.count / sum) * 100,
       spark: sparkMap[c.code] ?? [],
     })),
